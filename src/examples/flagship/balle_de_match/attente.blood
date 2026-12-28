@@ -76,10 +76,15 @@ priv fn hero_lights(mut s: bloodshot.Scene3D, card: bloodshot.MeshId, t: f32) {
     let chest = v(WAIT_HIPS.x, FLOOR + 1.50, WAIT_HIPS.z)
     let feet = v(WAIT_HIPS.x, FLOOR + 0.42, WAIT_HIPS.z)
     // Two edges from behind. The low lamps graze the floor and leave it black.
-    s.project(card, bloodshot.Spot3D { center: v(-4.3, FLOOR + 1.9, -2.6), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(3.2)))
-    s.project(card, bloodshot.Spot3D { center: v(-4.7, FLOOR + 1.7, 1.2), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(2.2)))
-    s.project(card, bloodshot.Spot3D { center: v(-4.2, FLOOR + 0.16, -2.6), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(1.3)))
-    s.project(card, bloodshot.Spot3D { center: v(-4.6, FLOOR + 0.16, 1.0), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(0.9)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.3, FLOOR + 1.9, -2.6), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(7.5)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.7, FLOOR + 1.7, 1.2), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(5.2)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.2, FLOOR + 0.16, -2.6), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(1.7)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.6, FLOOR + 0.16, 1.0), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(1.2)))
+    // A blue breath in the haze behind him: the shape reads on a phone. It dies on the clac.
+    let mist = 1.0 - 0.85 * ease((t - FACE_LIT) / 0.05)
+    for e in [-1.0f32, 1.0] {
+        s.project(card, bloodshot.Spot3D { center: v(-6.4, FLOOR + 3.4, 2.6 * e), aim: v(-5.4, FLOOR + 0.4, -0.5 * e), width: 0.8, height: 0.8, inner_deg: 6.0, outer_deg: 34.0, scatter: 5.0 }.irradiance_at_aim(v(0.10, 0.26, 0.80).mul(4.0 * mist)))
+    }
     // Clac. The whole light is there in one picture, a little too strong for a tenth of a second.
     if t < FACE_LIT { return }
     let on = 1.0 + 0.7 * std.f32.exp(-(t - FACE_LIT) / 0.06)

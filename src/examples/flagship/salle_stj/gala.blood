@@ -21,6 +21,8 @@ pub struct Gala {
     priv shutter: bloodshot.MeshId
     /// A thin ring of radius 1, lying on the floor.
     priv hoop: bloodshot.MeshId
+    /// A ball of radius 1, for the eyes in the dark.
+    priv eye: bloodshot.MeshId
 }
 
 /// Weight of the opening number at film time `t`: it holds up to the cut to the match, which has its own look.
@@ -33,7 +35,7 @@ priv fn strike(t: f32, at_s: f32, tau: f32) -> f32 { if t < at_s - 0.005 { 0.0 }
 priv fn burst(t: f32) -> f32 {
     let main = strike(t, BIG_HIT, 0.12)
     let small = if t >= CUT_SHOW { 0.30 * strike(t, CUT_SHOW, 0.16) + 0.55 * strike(t, LAST_ACCENT, 0.18) } else if t >= CUT_TABLE { 0.35 * strike(t, CUT_TABLE, 0.18) } else { 0.0 }
-    main + small
+    main + small + if t < CUT_TABLE { 0.6 * strike(t, SHOW_ON, 0.14) } else { 0.0 }
 }
 /// The colour of the number, 0 for ice and 1 for club magenta: it turns with the side trusses.
 priv fn blush(t: f32) -> f32 { ramp(SIDES_AT - 0.12, SIDES_AT + 0.22, t) }
@@ -80,7 +82,7 @@ priv fn gala(mut g: bloodshot.Geometry3D) -> Gala {
     beam(mut shutter, at(-1.2, 7.0, 1.28), at(1.2, 7.0, 1.28), UP, 0.60, 0.01)
     let spark = bloodshot.Mesh3D {}
     rod(mut spark, v(0.0, -0.5, 0.0), v(0.0, 0.5, 0.0), 0.5)
-    Gala { sun: mask(mut g, 0), rays: mask(mut g, 1), ring: mask(mut g, 2), steel: g.add(move steel), body: g.add(move body), spark: g.add(move spark), lens: g.add(move lens), shutter: g.add(move shutter), hoop: g.add(bloodshot.Mesh3D.ring(0.955, 1.0, 0.02, 0.004, 96)) }
+    Gala { sun: mask(mut g, 0), rays: mask(mut g, 1), ring: mask(mut g, 2), steel: g.add(move steel), body: g.add(move body), spark: g.add(move spark), lens: g.add(move lens), shutter: g.add(move shutter), eye: g.add(bloodshot.Mesh3D.icosphere(1.0, 4u32)), hoop: g.add(bloodshot.Mesh3D.ring(0.955, 1.0, 0.02, 0.004, 96)) }
 }
 
 /// The fountains stand along the far end first, then along the far side for the flight: always behind the players, away from the lens.
@@ -91,7 +93,7 @@ priv fn jet_at(j: u64, flight: bool) -> bloodshot.V3 {
 
 /// Cold sparks: thin streaks on ballistic paths. A jet runs from the hit to the cut, then again at the start of the flight.
 priv fn sparks(k: Leds, mut s: bloodshot.Scene3D, t: f32) {
-    let start: f32 = if t < CUT_TABLE { BIG_HIT } else { CUT_SHOW - 0.8 }
+    let start: f32 = if t < CUT_TABLE { SHOW_ON } else { CUT_SHOW - 0.8 }
     let stop: f32 = if t < CUT_TABLE { CUT_TABLE } else { 13.75 }
     if t < start || (t >= CUT_TABLE && t < CUT_SHOW) || t > stop + 0.9 { return }
     for j in 0..JETS {
@@ -127,15 +129,18 @@ priv fn place_gala(k: Leds, mut s: bloodshot.Scene3D, l: LedState, t: f32) {
     s.instance(k.gala.steel, still, paint(26u8, 26u8, 30u8, 0.45))
     s.instance(k.gala.body, still, paint(14u8, 14u8, 16u8, 0.4))
     let g = l.gala
-    if t < BIG_HIT - 0.005 { return }
+    if t < BIG_HIT - 0.005 { watchers(k, mut s, t); return }
     // A sheet of light falls from each bay of panels on the hit, and thins out as the beams take over.
-    let fall = strike(t, BIG_HIT, 0.42) + 0.45 * strike(t, LAST_ACCENT, 0.30)
+    let fall = 0.8 * strike(t, BIG_HIT, 0.25) + 0.45 * strike(t, LAST_ACCENT, 0.30)
     if fall > 0.03 { for i in 0..LED_BAYS {
         let x = -HALF + BAY * (i.to_f32() + 0.5)
         s.project(k.card, bloodshot.Spot3D { center: at(x, 7.3, 0.0), aim: at(x, 0.0, 0.0), width: 0.5, height: 1.6, inner_deg: 50.0, outer_deg: 58.0, door_x: 0.12, door_y: 1.45, scatter: 6.0 }
             .irradiance_at_aim(v(0.62, 0.86, 1.0).mul(16.0 * fall * g)))
     } }
-    let d = t - BIG_HIT
+    if t < SHOW_ON - 0.005 { return }
+    // In the take of our player the lamps over the court stay off him: panels, distant beams, sparks and paper are enough.
+    if l.solo > 0.5 { sparks(k, mut s, t); cannons(k, mut s, t); return }
+    let d = t - SHOW_ON
     let flash = burst(t)
     let red = blush(t)
     // A square shutter under the lamp of the sunburst keeps it on the mat, off the umpire and the stands. The doors of a lamp turn with its mask.
@@ -155,7 +160,7 @@ priv fn place_gala(k: Leds, mut s: bloodshot.Scene3D, l: LedState, t: f32) {
     }
     // Rings that run out from the table: on the hit, with the side trusses, on the last accent.
     for q in 0..3 {
-        let at_s = [BIG_HIT, SIDES_AT + 0.05, LAST_ACCENT][q]
+        let at_s = [SHOW_ON, SIDES_AT + 0.05, LAST_ACCENT][q]
         let u = (t - at_s) / 0.55
         if u < -0.01 || u >= 1.0 { continue }
         let open = 1.0 - (1.0 - std.f32.max(u, 0.0)) * (1.0 - std.f32.max(u, 0.0))
@@ -200,7 +205,7 @@ priv fn place_gala(k: Leds, mut s: bloodshot.Scene3D, l: LedState, t: f32) {
     cannons(k, mut s, t)
     // Neon rings run out over the floor: three on the hit, two with the side trusses, three on the last accent.
     for q in 0..8 {
-        let at_s = if q < 3 { BIG_HIT + 0.13 * q.to_f32() } else if q < 5 { SIDES_AT + 0.18 * (q - 3).to_f32() } else { LAST_ACCENT + 0.13 * (q - 5).to_f32() }
+        let at_s = if q < 3 { SHOW_ON + 0.13 * q.to_f32() } else if q < 5 { SIDES_AT + 0.18 * (q - 3).to_f32() } else { LAST_ACCENT + 0.13 * (q - 5).to_f32() }
         let u = (t - at_s) / 0.75
         if u < -0.01 || u >= 1.0 { continue }
         let open = 1.0 - (1.0 - std.f32.max(u, 0.0)) * (1.0 - std.f32.max(u, 0.0))
@@ -211,11 +216,11 @@ priv fn place_gala(k: Leds, mut s: bloodshot.Scene3D, l: LedState, t: f32) {
 }
 /// Paper cannons at the corners of the court: a burst on the hit, another on the last accent, then a slow fall.
 priv fn cannons(k: Leds, mut s: bloodshot.Scene3D, t: f32) {
-    let at_s: f32 = if t < LAST_ACCENT { BIG_HIT } else { LAST_ACCENT }
+    let at_s: f32 = if t < LAST_ACCENT { SHOW_ON } else { LAST_ACCENT }
     let since = t - at_s
     if since < -0.005 { return }
     for i in 0u32..420u32 {
-        let id = 120000u32 + i * 9u32 + if at_s > BIG_HIT { 5000u32 } else { 0u32 }
+        let id = 120000u32 + i * 9u32 + if at_s > SHOW_ON { 5000u32 } else { 0u32 }
         let q = [draw_lot(id), draw_lot(id + 1u32), draw_lot(id + 2u32), draw_lot(id + 3u32), draw_lot(id + 4u32)]
         // The cannon empties itself in a sixth of a second: no clump at the mouth.
         let d = since - 0.17 * q[4]
@@ -246,7 +251,7 @@ priv fn paper(i: u32) -> bloodshot.Material3D {
 /// Club magenta for beams and floor.
 priv const HOT: bloodshot.V3 = bloodshot.V3 { x: 0.92, y: 0.006, z: 0.42 }
 /// 1 from the hit on, scaled by the weight of the number.
-priv fn after_hit(l: LedState) -> f32 { if l.film >= BIG_HIT - 0.005 { l.gala } else { 0.0 } }
+priv fn after_hit(l: LedState) -> f32 { if l.film >= SHOW_ON - 0.005 { l.gala } else { 0.0 } }
 /// The whites of the hall take the colours of the number: blue on the hit, then magenta on every other lamp.
 priv fn dye(l: LedState, c: bloodshot.V3, i: u64) -> bloodshot.V3 {
     let on = after_hit(l)
@@ -254,4 +259,51 @@ priv fn dye(l: LedState, c: bloodshot.V3, i: u64) -> bloodshot.V3 {
     let top = std.f32.max(c.x, std.f32.max(c.y, c.z))
     let deep = v(0.05, 0.26, 1.0).lerp(HOT, if i % 2 == 0 { blush(l.film) } else { 0.0 })
     c.lerp(deep.mul(1.3 * top), 0.85 * on)
+}
+
+/// How wide a pair of eyes is open: it pops open at `on`, blinks at `wink`, and everybody shuts them just before the hit.
+priv fn peep(t: f32, on: f32, wink: f32) -> f32 {
+    let open = ramp(on, on + 0.045, t) * (1.0 + 0.22 * strike(t, on + 0.045, 0.05))
+    let shut = 1.0 - ramp(8.640, 8.664, t)
+    let q = std.f32.abs(t - wink) / 0.042
+    open * shut * if q < 1.0 { q * q } else { 1.0 }
+}
+/// The black hall is not empty: one pair of eyes opens, then three, then dozens, and all of them look at our player.
+priv fn watchers(k: Leds, mut s: bloodshot.Scene3D, t: f32) {
+    let c = prologue_camera(t, t)
+    let ahead = c.target.sub(c.eye).unit()
+    let right = ahead.cross(UP).unit()
+    let up = right.cross(ahead)
+    let far: f32 = 3.0
+    // Half the height of the phone picture at that distance.
+    let half = far * 1.64 * std.f32.tan(c.fov_y_deg * std.f32.PI / 360.0)
+    let first = [[0.0f32, -0.04, 0.125, 8.10, 8.29], [-0.56, 0.20, 0.085, 8.27, 8.42], [0.54, 0.14, 0.092, 8.32, 8.50]]
+    for i in 0u64..45 {
+        let id = 410000u32 + i.to_u32() * 7u32
+        let q = [draw_lot(id), draw_lot(id + 1u32), draw_lot(id + 2u32), draw_lot(id + 3u32), draw_lot(id + 4u32)]
+        let e: [f32; 5] = if i < 3 { first[i] } else {
+            let n = i - 3
+            [-0.80 + 0.32 * (n % 6).to_f32() + 0.10 * (q[0] - 0.5) + 0.16 * ((n / 6) % 2).to_f32() - 0.08, -0.62 + 0.19 * (n / 6).to_f32() + 0.07 * (q[1] - 0.5), 0.042 + 0.020 * q[2], 8.38 + 0.17 * q[3], 8.50 + 0.12 * q[4]]
+        }
+        // The crowd leaves room to the first three.
+        if i >= 3 {
+            let near = false
+            for f in first { let dx = (e[0] - f[0]) * 0.5625; let dy = e[1] - f[1]; if std.f32.sqrt(dx * dx + dy * dy) < 1.0 * f[2] + 1.25 * e[2] { near = true } }
+            if near { continue }
+        }
+        let open = peep(t, e[3], e[4])
+        if open < 0.04 { continue }
+        let size = e[2] * half
+        let mid = c.eye.add(ahead.mul(far)).add(right.mul(e[0] * 0.5625 * half)).add(up.mul(e[1] * half))
+        // The first pair looks left, then right, then at him; the others look at him at once.
+        let look = if i == 0 { if t < 8.19 { -0.9f32 } else if t < 8.27 { 0.9 } else { 0.0 } } else { std.f32.clamp(-1.6 * e[0], -1.0, 1.0) }
+        let down = std.f32.clamp(-1.2 * (e[1] + 0.25), -0.8, 0.8)
+        for side in [-1.0f32, 1.0] {
+            let o = mid.add(right.mul(0.60 * side * size))
+            s.instance(k.gala.eye, bloodshot.Transform3D { origin: o, x: right.mul(0.50 * size), y: up.mul(0.68 * size * open), z: ahead.mul(-0.10 * size) }, bloodshot.Material3D { emission: v(0.95, 0.97, 1.0).mul(1.15), ..paint(20u8, 20u8, 22u8, 0.6) })
+            let p = o.add(right.mul(0.17 * look * size)).add(up.mul(0.20 * down * size * open)).sub(ahead.mul(0.11 * size))
+            s.instance(k.gala.eye, bloodshot.Transform3D { origin: p, x: right.mul(0.27 * size), y: up.mul(0.36 * size * std.f32.min(open, 1.0)), z: ahead.mul(-0.05 * size) }, paint(4u8, 4u8, 6u8, 0.9))
+            s.instance(k.gala.eye, bloodshot.Transform3D { origin: p.add(right.mul(0.09 * size)).add(up.mul(0.13 * size * open)).sub(ahead.mul(0.06 * size)), x: right.mul(0.085 * size), y: up.mul(0.10 * size * open), z: ahead.mul(-0.03 * size) }, bloodshot.Material3D { emission: v(1.0, 1.0, 1.0).mul(1.3), ..paint(20u8, 20u8, 22u8, 0.6) })
+        }
+    }
 }

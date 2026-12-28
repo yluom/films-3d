@@ -12,6 +12,7 @@ priv const PLATE_Z: f32 = 0.45 // The lit face of a plate.
 priv const PLATE: f32 = 0.05
 
 priv struct ShowKit {
+    priv glint: bloodshot.Map3D
     top: bloodshot.MeshId, centre: bloodshot.MeshId, black: bloodshot.MeshId, bevel: bloodshot.MeshId, slope: bloodshot.MeshId, rim: bloodshot.MeshId, lines: bloodshot.MeshId
     band: bloodshot.MeshId, gap: bloodshot.MeshId, wings: bloodshot.MeshId, heart: bloodshot.MeshId, edges: bloodshot.MeshId
     names: bloodshot.MeshId, marks: bloodshot.MeshId, sign: bloodshot.MeshId, cords: bloodshot.MeshId, threads: bloodshot.MeshId, tape: bloodshot.MeshId, veil: bloodshot.Map3D
@@ -277,6 +278,17 @@ priv fn fade_map(mut g: bloodshot.Geometry3D, part: Lit) -> bloodshot.Map3D need
     bloodshot.Color2D.bake_par(128u32, 128u32, Fade { size: 128u32, part }).upload_srgb(mut g)?.clamp()
 }
 
+/// A soft white rectangle: the reflection of one panel.
+priv fn glint(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D {
+    let px: Vec<u8> = []
+    for j in 0..64 { for i in 0..128 {
+        let x = std.f32.abs((i.to_f32() + 0.5) / 64.0 - 1.0)
+        let y = std.f32.abs((j.to_f32() + 0.5) / 32.0 - 1.0)
+        let c = (255.0 * (1.0 - ramp(0.80, 0.98, x)) * (1.0 - ramp(0.55, 0.95, y))).to_u8()
+        for _ in 0..4 { px.push(c) }
+    } }
+    try { g.image(128u32, 64u32, px.view_of())?.clamp() } catch { _ => bloodshot.Map3D {} }
+}
 priv fn show_kit(mut g: bloodshot.Geometry3D) -> ShowKit needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
     let top = bloodshot.Mesh3D {}
     let black = bloodshot.Mesh3D {}
@@ -307,7 +319,7 @@ priv fn show_kit(mut g: bloodshot.Geometry3D) -> ShowKit needs { std.sys.Fs, std
     plates(mut wings, mut heart, mut edges)
     show_posts(mut black, mut lines)
     ShowKit {
-        veil: veil(mut g, 0.19)?
+        glint: glint(mut g), veil: veil(mut g, 0.19)?
         name: picture_map(mut g, "table_nom")?, name_cut: picture_map(mut g, "table_nom_masque")?, mark: picture_map(mut g, "table_marque")?, mark_cut: picture_map(mut g, "table_marque_masque")?
         print: picture_map(mut g, "table_panneau")?, print_cut: picture_map(mut g, "table_panneau_masque")?
         wing_fade: fade_map(mut g, .Wing)?, heart_fade: fade_map(mut g, .Heart)?, band_fade: fade_map(mut g, .Band)?, gap_fade: fade_map(mut g, .Gap)?
@@ -326,13 +338,22 @@ priv fn lit_part(fade: bloodshot.Map3D, power: f32) -> bloodshot.Material3D {
 }
 
 /// `glow` drives everything on the table that gives off light.
-priv fn place_show_table(mut s: bloodshot.Scene3D, k: ShowKit, glow: f32) {
+priv fn place_show_table(mut s: bloodshot.Scene3D, k: ShowKit, glow: f32, gloss: f32, sweep: f32, blank: bloodshot.Map3D, card: bloodshot.MeshId) {
     let still = bloodshot.Transform3D {}
     let on = std.f32.max(glow, 0.0)
-    s.instance(k.top, still, bloodshot.Material3D { specular_weight: 0.28, ..paint(36u8, 39u8, 46u8, 0.46) })
+    s.instance(k.top, still, bloodshot.Material3D { specular_weight: 0.28 + 0.72 * gloss, clearcoat: gloss, coat_roughness: 0.06, ..paint(36u8, 39u8, 46u8, 0.46) })
+    // The panels of the ceiling run over the polished top, two rows of them. Only in the shot of the table: `gloss` also carries their clock.
+    if gloss > 0.0 { for row in 0..2 { for i in 0..5 {
+        let x = -2.6 + 1.05 * (5.0 * fract((i.to_f32() + 0.5 * row.to_f32()) / 5.0 + 0.36 * sweep))
+        let a = std.f32.max(x - 0.36, -LONG + 0.03)
+        let b = std.f32.min(x + 0.36, LONG - 0.03)
+        if b - a < 0.03 { continue }
+        s.instance(card, bloodshot.Transform3D { origin: v(0.5 * (a + b), 0.0012, if row == 0 { -0.36 } else { 0.36 }), x: v(b - a, 0.0, 0.0), y: v(0.0, 0.0, -0.24), z: UP }, bloodshot.Material3D { emission: v(0.90, 0.96, 1.0).mul(0.95 * gloss), emissive_map: k.glint, alpha_map: k.glint, ..paint(36u8, 39u8, 46u8, 0.4) })
+    } } }
     s.instance(k.centre, still, paint(208u8, 212u8, 216u8, 0.42))
-    s.instance(k.black, still, bloodshot.Material3D { clearcoat: 0.15, coat_roughness: 0.3, ..paint(50u8, 50u8, 56u8, 0.45) })
-    s.instance(k.slope, still, bloodshot.Material3D { clearcoat: 0.25, coat_roughness: 0.3, ..paint(30u8, 22u8, 40u8, 0.42) })
+    let fill = v(0.30, 0.22, 0.46).mul((0.4 + 0.6 * gloss) * on)
+    s.instance(k.black, still, bloodshot.Material3D { emission: v(0.10, 0.07, 0.16).mul(gloss * on), emissive_map: blank, clearcoat: 0.15, coat_roughness: 0.3, ..paint(50u8, 50u8, 56u8, 0.45) })
+    s.instance(k.slope, still, steeped(bloodshot.Material3D { clearcoat: 0.25, coat_roughness: 0.3, ..paint(74u8, 40u8, 128u8, 0.42) }, fill, blank))
     s.instance(k.bevel, still, paint(84u8, 84u8, 90u8, 0.4))
     s.instance(k.edges, still, paint(70u8, 22u8, 96u8, 0.4))
     s.instance(k.rim, still, bloodshot.Material3D { emission: v(0.85, 0.36, 0.85).mul(on), ..paint(235u8, 200u8, 235u8, 0.4) })

@@ -367,7 +367,7 @@ priv fn crowd(mut g: bloodshot.Geometry3D) -> Crowd needs { std.sys.Fs } {
         bodies: move bodies, heads: move heads, arms: [g.add(arm(-1.0)), g.add(arm(1.0))], scarf: g.add(move scarf), foam: g.add(move foam), pole: g.add(move pole), flag: g.add(move flag), banner: g.add(move banner)
         drum: g.add(move drum), skins: g.add(move skins), stick: g.add(move stick)
         stands: g.add(move stands), chair: g.add(move chair), slip: g.add(move slip), card: g.add(bloodshot.Mesh3D.panel()), wear: move wear
-        print: cloth_print(mut g, "cartoon-drapeau"), word: cloth_print(mut g, "panels/rose"), blank: blank(mut g)
+        print: cloth_print(mut g, "cartoon-drapeau"), word: cloth_print(mut g, "panels/rose-doux"), blank: blank(mut g)
     }
 }
 priv fn cloth_print(mut g: bloodshot.Geometry3D, name: str) -> bloodshot.Map3D needs { std.sys.Fs } {
@@ -389,7 +389,16 @@ priv fn dyes(i: u64) -> Vec<[u8; 3]> {
     let trim = if k < OURS { [snow, pink, night, pink, snow, pink, snow][k % 7] } else if k < THEIRS { [snow, ice, [38u8, 74u8, 168u8], ice][k - OURS] } else { snow }
     let legs: [[u8; 3]; 4] = [[52u8, 58u8, 112u8], [48u8, 42u8, 60u8], [92u8, 104u8, 160u8], [118u8, 88u8, 120u8]]
     let s = (k * 5 + k / 6) % 6
+    let top = calm(top)
+    let trim = calm(trim)
     [top, legs[k % 4], skins[s], if old { [222u8, 220u8, 230u8] } else { hairs[(s + k / 7) % 6] }, snow, snow, [24u8, 16u8, 30u8], [112u8, 14u8, 40u8], [246u8, 96u8, 112u8], trim, blush[s]]
+}
+/// A cloth of the stands: a third less colour and a little darker than the shirt of our player, so that he stands out.
+priv fn calm(c: [u8; 3]) -> [u8; 3] {
+    let grey = 0.30 * c[0].to_f32() + 0.59 * c[1].to_f32() + 0.11 * c[2].to_f32()
+    let out = c
+    for i in 0..3 { out[i] = (0.90 * (grey + 0.62 * (c[i].to_f32() - grey))).to_u8() }
+    out
 }
 /// One row of sixteen cells, four pixels each.
 priv fn swatch(mut g: bloodshot.Geometry3D, d: [[u8; 3]]) -> bloodshot.Map3D {
@@ -525,18 +534,18 @@ priv fn spectator(k: Crowd, mut s: bloodshot.Scene3D, spot: bloodshot.V3, face_t
 /// rows in the flight. In the match they sit and follow the ball, and jump again when the winner lands.
 priv fn fever(l: LedState) -> Fever {
     let t = l.sweep + 40.0
-    let night = v(0.20, 0.17, 0.36)
+    let night = v(0.20, 0.20, 0.29)
     if l.gala > 0.0 {
         let d = l.film - BIG_HIT
         if d < -0.005 {
             // The hall is off: a few phones, and shapes.
-            return Fever { t, joy: -1.0, gaze: at(-2.6, 1.4, 0.0), glow: v(0.10, 0.13, 0.34).mul(0.012), phones: 1.0 }
+            return Fever { t, joy: -1.0, gaze: at(-2.6, 1.4, 0.0), glow: v(0.10, 0.13, 0.34).mul(0.004) }
         }
         let pulse = 0.5 + 0.5 * std.f32.cos(std.f32.TAU * d / 0.62)
-        let hue = v(0.20, 0.34, 0.60).lerp(v(0.60, 0.22, 0.46), blush(l.film) * (0.55 + 0.45 * pulse))
+        let hue = v(0.44, 0.46, 0.50).lerp(v(0.22, 0.32, 0.52).lerp(v(0.50, 0.24, 0.44), 0.7 * blush(l.film) * (0.55 + 0.45 * pulse)), ramp(SHOW_ON, SHOW_ON + 0.2, l.film))
         return Fever { t, joy: d, crest: if l.film >= CUT_SHOW { -9.0 + 11.5 * (l.film - CUT_SHOW) } else { 99.0 }, gaze: at(0.0, 2.6, 0.0), glow: hue.mul(1.0 + 1.5 * l.flash) }
     }
-    if l.joy >= 0.0 { return Fever { t, joy: l.joy, gaze: v(-2.0, 0.6, -0.6), glow: night.lerp(v(0.56, 0.36, 0.52), ramp(0.0, 0.5, l.joy)).mul(1.0 + 0.25 * l.finale) } }
+    if l.joy >= 0.0 { return Fever { t, joy: l.joy, gaze: v(-2.0, 0.6, -0.6), glow: night.lerp(v(0.46, 0.40, 0.50), ramp(0.0, 0.5, l.joy)).mul(1.0 + 0.25 * l.finale) } }
     Fever { t, joy: -1.0, gaze: l.gaze, glow: night.mul(1.0 + 0.5 * l.accent) }
 }
 

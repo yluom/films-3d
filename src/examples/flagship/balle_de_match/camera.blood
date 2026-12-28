@@ -206,7 +206,7 @@ priv fn phone(c: bloodshot.Camera3D, clock: f32) -> bloodshot.Camera3D {
         let rise = ease((clock - 5.5) / 1.2)
         return portrait_lens(c, 1.75 - 0.46 * rise, 0.07 * (1.0 - rise), -0.09 * rise)
     }
-    if clock < 10.6 { return portrait_lens(c, 1.64, 0.04, -0.07) }
+    if clock < 10.6 { return portrait_lens(c, 1.64, 0.0, 0.0) }
     if clock < 12.9 { return portrait_lens(c, 1.55, 0.02, -0.06) }
     if clock < MATCH_AT { return portrait_lens(c, 1.72, 0.0, -0.04) }
     let t = clock - MATCH_AT

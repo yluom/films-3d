@@ -29,7 +29,7 @@ priv fn beam_softness(t: f32) -> f32 {
 /// Lift of the court lights in the two views from high above, where table and players are small.
 priv fn small_court(t: f32) -> f32 {
     if t >= CUT_ROOF && t < CUT_WINNER { return 2.0 }
-    if t >= CUT_DIVE && t < 5.2 { return 1.5 - 0.5 * ease((t - 4.4) / 0.8) }
+    if t >= CUT_DIVE && t < 5.2 { return 1.1 - 0.1 * ease((t - 4.4) / 0.8) }
     1.0
 }
 /// The end of the dive has our magenta shirt against the magenta wall: 0 to 1, how far wall and rims step back. The cut brings them up again.
@@ -66,10 +66,11 @@ impl bloodshot.Painter for Court {
             let film_t = bloodshot.salle_stj.scene_at(aired) // Scene seconds: every key and light below is on this clock.
             let dazzle = bloodshot.salle_stj.take_at(aired) == bloodshot.salle_stj.DAZZLE
             let open = film_t + 0.0005 < MATCH_AT
+            let lamp_t = if dazzle { bloodshot.salle_stj.dazzle_clock(film_t) } else { film_t } // The clock of the lights.
             let shutter = stage.shutter_s * (if bloodshot.salle_stj.take_at(aired) > 8 { 1.0 } else { bloodshot.salle_stj.TAKES[bloodshot.salle_stj.take_at(aired)].speed })
             let still = CRISP * shutter
             let dark = film_t >= DARK_AT && film_t < DARK_OUT
-            let mood = if dark { bloodshot.salle_stj.Mood { day: 0.0, hps: 1.0, bays: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], court: 0.0, glow: 0.0, dusk: bloodshot.salle_stj.BLACKOUT, club: false } } else if open { bloodshot.salle_stj.prologue_mood(film_t) } else { bloodshot.salle_stj.match_mood() }
+            let mood = if dark { bloodshot.salle_stj.Mood { day: 0.0, hps: 1.0, bays: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], court: 0.0, glow: 0.0, dusk: bloodshot.salle_stj.BLACKOUT, club: false } } else if open { bloodshot.salle_stj.prologue_mood(lamp_t) } else { bloodshot.salle_stj.match_mood(film_t - MATCH_AT) }
             let t = film_t - MATCH_AT
             if !open && impact_at(t) > 0 { // The winning contact: two flat pictures, the player dark before pure colour.
                 let shot = phone(match_shot(r.path, t, t), film_t)
@@ -82,6 +83,8 @@ impl bloodshot.Painter for Court {
             }
             if dark {
                 stage.scene3d.begin_shutter(phone(hero_shot(film_t, film_t), film_t), phone(hero_shot(film_t, film_t + shutter), film_t), bloodshot.Trace3D { exposure: 0.74, air: bloodshot.salle_stj.show_air(1.0, film_t), ..bloodshot.salle_stj.trace() })
+            } else if dazzle {
+                stage.scene3d.begin_shutter(bloodshot.salle_stj.dazzle_camera(film_t), bloodshot.salle_stj.dazzle_camera(film_t + shutter), bloodshot.salle_stj.prologue_trace(lamp_t))
             } else if open {
                 stage.scene3d.begin_shutter(phone(bloodshot.salle_stj.prologue_camera(film_t, film_t), film_t), phone(bloodshot.salle_stj.prologue_camera(film_t, film_t + shutter), film_t), bloodshot.salle_stj.prologue_trace(film_t))
             } else {
@@ -92,8 +95,8 @@ impl bloodshot.Painter for Court {
             bloodshot.salle_stj.place_set(r.hall, mut stage.scene3d, mood)
             bloodshot.salle_stj.place_lights(r.hall, mut stage.scene3d, mood)
             // The panels are hung in the dark: the old hall shows only its side lamps.
-            if film_t >= PANELS_HUNG && !dark { bloodshot.salle_stj.place_leds(r.leds, mut stage.scene3d, if open { bloodshot.salle_stj.prologue_leds(film_t) } else { bloodshot.salle_stj.LedState { accent: swell(t, 5.60) + swell(t, 7.85), key_side: if t < SERVE_OUT { 1.0 } else { -1.0 }, soft: beam_softness(t), rim: 1.0 - 0.45 * wall_behind(t), wall: 1.0 - 0.72 * wall_behind(t), near: small_court(t), favour: t < SERVE_OUT, gaze: ball_at(r.rally, world(t)), neon: t < CUT_SERVE || t >= SERVE_OUT, ..bloodshot.salle_stj.match_leds(t) } }) }
-            stage.set_cinema_grade(bloodshot.salle_stj.film_grade(film_t))
+            if film_t >= PANELS_HUNG && !dark { bloodshot.salle_stj.place_leds(r.leds, mut stage.scene3d, if open { bloodshot.salle_stj.prologue_leds(lamp_t, dazzle) } else { bloodshot.salle_stj.LedState { accent: swell(t, 5.60) + swell(t, 7.85), key_side: if t < SERVE_OUT { 1.0 } else { -1.0 }, soft: beam_softness(t), rim: 1.0 - 0.45 * wall_behind(t), wall: 1.0 - 0.72 * wall_behind(t), near: small_court(t), favour: t < SERVE_OUT, gaze: ball_at(r.rally, world(t)), neon: t < CUT_SERVE || t >= SERVE_OUT, ..bloodshot.salle_stj.match_leds(t) } }) }
+            stage.set_cinema_grade(bloodshot.salle_stj.film_grade(lamp_t))
             // The close view of our player after the point: his own light, set from the lens, and the paper in the air.
             if !open && t >= bloodshot.salle_stj.JOY_IN {
                 if t < bloodshot.salle_stj.JOY_OUT {
@@ -104,17 +107,18 @@ impl bloodshot.Painter for Court {
                 bloodshot.salle_stj.place_confetti(r.leds, mut stage.scene3d, t, shutter, match_shot(r.path, t, t).eye)
             }
             if dark { hero_lights(mut stage.scene3d, r.card, film_t) }
+            if dazzle { bloodshot.salle_stj.hero_light(r.leds, mut stage.scene3d, v(-2.98, 0.72, -0.31), bloodshot.salle_stj.dazzle_camera(8.85).eye) }
             if open && film_t >= DARK_AT {
                 let u0 = film_t - DARK_AT
                 let u1 = u0 + still
                 let t9 = sample.t_ns + bloodshot.sec(stage.shutter_s.to_f64())
-                let lens = if dark { hero_shot(film_t, film_t).eye } else { bloodshot.salle_stj.prologue_camera(film_t, film_t).eye }
+                let lens = if dark { hero_shot(film_t, film_t).eye } else if dazzle { bloodshot.salle_stj.dazzle_camera(film_t).eye } else { bloodshot.salle_stj.prologue_camera(film_t, film_t).eye }
                 wait_on(r.one, r.wait1, 1u8, r, mut stage.scene3d, lens, u0, u1, sample.t_ns, t9)
                 wait_on(r.two, r.wait2, 2u8, r, mut stage.scene3d, lens, u0, u1, sample.t_ns, t9)
                 bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, 0.0, 0.0, waiting_ball(u0), waiting_ball(u0 + still))
             }
             if open {
-                if film_t < bloodshot.salle_stj.CUT_HPS { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d) }
+                if film_t < bloodshot.salle_stj.CUT_HPS { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d, r.card, film_t) }
                 bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t, counted_at(r.rally))
                 return
             }
