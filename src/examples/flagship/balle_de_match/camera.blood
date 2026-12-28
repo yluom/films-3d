@@ -123,10 +123,10 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
         // From the side: the ball leaves the blade across the picture, not towards the lens.
         let low = v(-1.58, 0.15, 0.84).lerp(v(-1.70, 0.13, 0.73), creep)
         let to = v(-2.00, 0.25, -0.60).lerp(v(-1.98, 0.27, -0.60), creep)
-        let a = v(4.4, 3.3, 3.6)
-        let b = v(1.2, 1.5, 3.3)
+        let a = v(3.0, 1.75, 2.7)
+        let b = v(0.9, 0.95, 2.6)
         let eye = a.lerp(b, k).lerp(b.lerp(low, k), k)
-        let aim = v(-1.2, 0.9, -1.4).lerp(to, ease(u * 1.35))
+        let aim = v(-0.9, 0.35, -0.8).lerp(to, ease(u * 1.35))
         return lens(eye.add(hand), aim, aim.lerp(v(-2.07, 0.13, -0.41), k2), 17.0 + (24.0 + 1.0 * creep - 17.0) * k2, 5.0, -13.0 * std.f32.sin(std.f32.PI * u))
     }
     if shot >= CUT_COUNTER && shot < CUT_ROOF {
@@ -174,7 +174,8 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
     }
     if shot >= CUT_LOGO {
         let u = (t - CUT_LOGO) / (FILM_S - CUT_LOGO)
-        return lens(v(0.0, 2.0 + 0.2 * u, 4.8 - 0.1 * u), v(0.0, 1.52 + 0.06 * u, 0.0), v(0.0, 0.0, -0.3), 20.0, 8.0, 0.0)
+        let near = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+        return lens(v(0.35 - 0.35 * near, 2.5 - 0.35 * near, 5.9 - 1.25 * near), v(0.0, 1.52 + 0.06 * near, 0.0), v(0.0, 0.0, -0.3), 20.0, 8.0, 0.0)
     }
     camera(p, t)
 }

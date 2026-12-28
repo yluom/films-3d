@@ -71,6 +71,15 @@ impl bloodshot.Painter for Court {
             let dark = film_t >= DARK_AT && film_t < DARK_OUT
             let mood = if dark { bloodshot.salle_stj.Mood { day: 0.0, hps: 1.0, bays: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], court: 0.0, glow: 0.0, dusk: bloodshot.salle_stj.BLACKOUT, club: false } } else if open { bloodshot.salle_stj.prologue_mood(film_t) } else { bloodshot.salle_stj.match_mood() }
             let t = film_t - MATCH_AT
+            if !open && impact_at(t) > 0 { // The winning contact: two flat pictures, the player dark before pure colour.
+                let shot = phone(match_shot(r.path, t, t), film_t)
+                stage.scene3d.begin_shutter(shot, shot, bloodshot.Trace3D { environment: v(0.0, 0.0, 0.0), ..bloodshot.salle_stj.trace() })
+                stage.set_cinema_grade(bloodshot.salle_stj.film_grade(film_t))
+                appear(r.one, r, mut stage.scene3d, shot.eye, false, false, world(t), world(t), film_t, film_t, sample.t_ns, sample.t_ns)
+                impact_picture(r.rally, r.fx, mut stage.scene3d, view_from(shot, t, t), impact_at(t))
+                bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t, counted_at(r.rally))
+                return
+            }
             if dark {
                 stage.scene3d.begin_shutter(phone(hero_shot(film_t, film_t), film_t), phone(hero_shot(film_t, film_t + shutter), film_t), bloodshot.Trace3D { exposure: 0.74, air: bloodshot.salle_stj.show_air(1.0, film_t), ..bloodshot.salle_stj.trace() })
             } else if open {
@@ -127,7 +136,7 @@ impl bloodshot.Painter for Court {
             let view = view_from(phone(if t < SERVE_OUT { serve_shot(t, t) } else { match_shot(r.path, t, t) }, film_t), t, t + shutter)
             show_ball(r.rally, r.props, r.spin, mut stage.scene3d, view)
             aura(r.one.play, r.rally, r.fx, mut stage.scene3d, view)
-            effects(r.rally, r.fx, mut stage.scene3d, view)
+            effects(r.rally, r.one.play, r.two.play, r.fx, mut stage.scene3d, view)
             bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t, counted_at(r.rally))
         }
     }

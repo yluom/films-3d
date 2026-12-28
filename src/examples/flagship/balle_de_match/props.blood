@@ -422,7 +422,6 @@ priv fn ply_image(grain: bloodshot.Field2D) -> bloodshot.Color2D {
 pub fn make_props(mut g: bloodshot.Geometry3D) -> Props needs { bloodshot.Host } fails { bloodshot.Error } {
     let grain = bloodshot.fbm_tile(512u32, 512u32, 6u32, 5u32, 11u32)
     let grit = bloodshot.fbm_tile(1024u32, 1024u32, 90u32, 3u32, 23u32)
-    let cloud = bloodshot.fbm_tile(256u32, 256u32, 4u32, 4u32, 37u32)
     let mark_file = bloodshot.decode_image_rgba(MARK_FILE)?
     let mark = bloodshot.Color2D.from_srgb_rgba8(mark_file.width, mark_file.height, mark_file.rgba.view_of())?
     let word_file = bloodshot.decode_image_rgba(WORD_FILE)?
@@ -436,7 +435,6 @@ pub fn make_props(mut g: bloodshot.Geometry3D) -> Props needs { bloodshot.Host }
     let relief = bloodshot.Field2D.zeros(size, size)
     let red_ink = bloodshot.V3.srgb(226u8, 14u8, 34u8)
     let black_ink = bloodshot.V3.srgb(30u8, 26u8, 42u8)
-    let powder = bloodshot.V3.srgb(196u8, 186u8, 176u8)
     for y in 0u32..size {
         for x in 0u32..size {
             let u = (x.to_f32() + 0.5) / size.to_f32()
@@ -597,8 +595,8 @@ pub fn make_props(mut g: bloodshot.Geometry3D) -> Props needs { bloodshot.Host }
     }
 }
 
-/// The print of the ball that spins in the slow close-up, about the axis of `rolling` (comete.blood): the club mark, nine
-/// ghosts of it on the way it came, and streaks around, all drawn.
+/// The print of the ball that spins in the slow close-up, about the axis of `rolling` (comete.blood): the club mark, a
+/// smooth trail of it on the way it came, and streaks around, all drawn.
 priv fn fast_print(shell: bloodshot.Color2D, magenta: bloodshot.V3) -> bloodshot.Color2D {
     let (w, h) = (1536u32, 768u32)
     let turn = bloodshot.Transform3D {}.yaw(1.32)
@@ -628,14 +626,14 @@ priv fn fast_print(shell: bloodshot.Color2D, magenta: bloodshot.V3) -> bloodshot
                 let k = 1.0 - step_up(half - 0.006, half + 0.006, std.f32.abs(off - [0.93f32, 0.93, 0.93, 0.80, 0.80, 0.80, 0.66, 0.66][i]))
                 c = c.lerp([magenta, ice, magenta, ice, magenta, ice, magenta, ice][i], k)
             }
-            for i in 0..10u64 {
+            for i in 0..49u64 {
                 // The place that comes to the mark after `g`.
-                let g = 0.20 * (9 - i).to_f32()
+                let g = 0.0375 * (48 - i).to_f32()
                 let (cs, sn) = (std.f32.cos(g), std.f32.sin(g))
                 let m = e1.mul(p * cs - q * sn).add(e2.mul(p * sn + q * cs)).add(axis.mul(z))
                 let s = shell.sample(std.f32.atan2(m.x, m.z) / std.f32.TAU + 1.0, 0.5 - std.f32.asin(std.f32.clamp(m.y, -1.0, 1.0)) / std.f32.PI, .Repeat, .Bilinear)
                 let k = ui.clamp01((s.r - s.g - 0.08) / 0.35)
-                c = c.lerp(magenta.lerp(white, if i == 9 { 0.0 } else { 0.80 - 0.052 * i.to_f32() }), k)
+                c = c.lerp(magenta.lerp(white, if i == 48 { 0.0 } else { 0.90 - 0.0115 * i.to_f32() }), k)
             }
             out.set(x, y, ink(c))
         }
