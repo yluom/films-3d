@@ -29,8 +29,8 @@ priv fn paces() -> [Pace; 46] {
         Pace { t: 6.7770, speed: 0.07000 }, Pace { t: 6.8050, speed: 0.27000 }, Pace { t: 6.8750, speed: 0.27000 }, Pace { t: 6.9000, speed: 0.07000 }
         Pace { t: 6.9700, speed: 0.07000 }, Pace { t: 7.0200, speed: 0.66200 }, Pace { t: 7.5300, speed: 0.66200 }, Pace { t: 7.6000, speed: 0.31006 }
         Pace { t: 7.7000, speed: 0.31006 }, Pace { t: 7.8334, speed: 0.27000 }, Pace { t: 7.8750, speed: 0.38000 }, Pace { t: 7.9050, speed: 0.38000 }
-        Pace { t: 8.1300, speed: 0.38000 }, Pace { t: 8.1700, speed: 0.03400 }, Pace { t: 8.9300, speed: 0.03400 }, Pace { t: 8.9800, speed: 0.16136 }
-        Pace { t: 9.3600, speed: 0.16136 }, Pace { t: 9.4600, speed: 0.10000 }, Pace { t: 9.6400, speed: 0.10000 }, Pace { t: 9.7000, speed: 0.55000 }
+        Pace { t: 8.1300, speed: 0.38000 }, Pace { t: 8.1700, speed: 0.03400 }, Pace { t: 8.9300, speed: 0.03400 }, Pace { t: 8.9800, speed: 0.20521 }
+        Pace { t: 9.3600, speed: 0.20521 }, Pace { t: 9.4600, speed: 0.10000 }, Pace { t: 9.6400, speed: 0.10000 }, Pace { t: 9.7000, speed: 0.55000 }
         Pace { t: 9.9500, speed: 0.55000 }, Pace { t: 10.1000, speed: 1.00000 }
     ]
 }

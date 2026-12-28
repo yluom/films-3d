@@ -140,7 +140,7 @@ priv fn film() -> bloodshot.Scene<Court> needs { std.sys.Fs, std.sys.Stdio, std.
     let b = Build {}
     let left = act(rally.events.view_of(), rally, 1u8, b)
     let right = act(rally.events.view_of(), rally, 2u8, b)
-    bloodshot.write_wav_i16(SOUND, soundtrack(rally, left, right, MATCH_AT))?
+    bloodshot.write_wav_i16(SOUND, soundtrack(rally, left, right, bloodshot.salle_stj.MATCH_ON))?
     let wait1 = waiting(1u8, b, bones_at(left, 0.0).view_of())
     let wait2 = waiting(2u8, b, bones_at(right, 0.0).view_of())
     let one = Actor { toon: toon(mut g, b, 1u8)?, play: move left, front_red: true }

@@ -1,31 +1,53 @@
-/// The soundtrack: a hall that changes its lamps, a table that waits for its match, then the point and its last ball.
-/// The score is "Uprising", with a passage of "Hyperion", both by Scott Buckley (CC BY 4.0), cut to the picture. The ball,
-/// the crowd, the switches, the drums, the large hits and the voices are recordings too: `assets/club/son/LICENCES.md`.
-/// The match starts at `offset`; an offset before the end of the prologue leaves the prologue out.
+/// The soundtrack: a sign that struggles, lamps that die, eyes in the dark, the whole hall at once, then the point.
+/// The score is "Uprising" by Scott Buckley (CC BY 4.0), cut to the picture. The ball, the crowd, the switches, the drums and
+/// the large hits are recordings too: `assets/club/son/LICENCES.md`, and `assets/club/son/fabrique` for what is built from them.
+///
+/// One clock: film seconds. A scene second of the prologue goes through `salle_stj.film_at`; a match second is `offset + t`.
 namespace bloodshot.balle_de_match
 
 priv const TAPES: str = "assets/club/son"
 // The balance: building, music, hits, ball, people; then how much each bus gains above its shelf.
 priv const MIX: [f32; 5] = [1.0, 0.95, 0.62, 1.75, 0.55]
-/// The ball against the mix before it.
-/// When slow motion ends and the last ball shoots off again, in match time.
-priv const AWAY: f32 = 9.15
-priv const HUH: f64 = 0.50
-priv const BALL_OVER: f64 = 52.0
 priv const HITS_AIR: f32 = 1.15
 priv const BALL_AIR: f32 = 1.35
 priv const PEOPLE_AIR: f32 = 1.8
+/// The ball against the mix before it.
+priv const BALL_OVER: f64 = 52.0
 priv const RATE: u32 = 48000u32
-// The show coming on, film seconds, on the same clock as the lights.
-priv const FACE_HIT: f32 = FACE_LIT
-priv const OPEN: f32 = bloodshot.salle_stj.BIG_HIT
-priv const LOGO_HIT: f32 = bloodshot.balle_de_match.titles.LOGO_IN
-/// The voice: a puzzled "huh?" in film time. The winner's "tcholé!" waits for a real recording, at match time 10.35.
-/// The lamps going off: the contactors, the hum they leave behind, and how many groups there are.
-priv const CLUNK: f64 = 0.50
-priv const HUM: f64 = 0.22
-priv const LAMPS: f64 = 7.0
+
+/// The sodium lamp over the sign, picture by picture from the first one, then a steady buzz and one hiccup. These are the
+/// numbers of `sign_lamp` in salle_stj/chantier.blood: sound and light stutter together. The sixth picture is the pop.
+priv const SIGN: [f32; 16] = [1.0, 1.0, 0.35, 1.1, 0.25, 2.3, 0.10, 0.0, 0.0, 0.0, 0.45, 0.05, 0.0, 0.70, 0.30, 0.95]
+priv const POP: f32 = 0.1667
+priv const HICCUP: f32 = 1.3667
+/// The eyes that open in the black hall, scene seconds (`watchers` in salle_stj/gala.blood): one pair, a glance, two more, then
+/// dozens at once.
+priv const EYES: [f32; 3] = [8.10, 8.27, 8.32]
+priv const GLANCE: f32 = 8.19
+priv const EYES_ALL: f32 = 8.38
+/// Nothing at all from here to the hit, film seconds.
+priv const HUSH: f32 = 7.50
+/// The free foot of the hero taps twice in the dark, scene seconds (`hero_wait` in toon_keys.blood).
+priv const TAPS: [f32; 2] = [4.32, 4.64]
+/// The show coming on, film seconds: white light, then the second accent.
+priv const SECOND: f32 = 9.0
+/// The voice of the puzzled hero, scene seconds, and its level.
 priv const HUH_AT: f32 = 7.05
+priv const HUH: f64 = 0.50
+/// Match seconds: the slow ball is let go, the hall shouts (TCHO, then LE), the line "Ça brille !" comes up.
+priv const AWAY: f32 = 8.95
+priv const TCHO: f32 = 10.40
+priv const SHINE: f32 = 12.54
+/// The ball of the logo falls into place and bounces once; the light passes over the last words (`BALL_DOWN`, `SHINES` in titles.blood).
+priv const LOGO_BALL: [f32; 2] = [12.161, 12.521]
+priv const GLINTS: [f32; 2] = [12.98, 13.66]
+priv const LOGO_HIT: f32 = bloodshot.balle_de_match.titles.LOGO_IN
+/// The lamps going off: the contactors, the hum they leave behind, and how many groups there are.
+priv const CLUNK: f64 = 0.62
+priv const HUM: f64 = 0.30
+priv const LAMPS: f64 = 7.0
+/// How late the loudest click comes in each of the four breakers on tape.
+priv const BREAK_LAG: [f32; 4] = [0.005, 0.003, 0.019, 0.017]
 
 priv fn cue_ns(film_s: f32) -> u64 { bloodshot.sec(std.f32.max(film_s, 0.0).to_f64()) }
 
@@ -81,6 +103,11 @@ priv fn tape(name: str) -> audio.Buffer needs { std.sys.Fs, std.sys.Stdio } {
         }
     }
 }
+/// The real "TCHOLÉ!" of the club, when somebody records it: `assets/club/son/tchole.wav`, 48 kHz stereo, the attack of the
+/// "TCH" at its first instant. It is heard at match second `TCHO`. Without the file the hall shouts alone.
+priv fn club_voice() -> audio.Buffer needs { std.sys.Fs } {
+    try { bloodshot.read_wav("$TAPES/tchole.wav")? } catch { _ => audio.Buffer { sample_rate: RATE, samples: [] } }
+}
 /// How a stretch of tape is played: from which second, for how long, its fades, its speed and its place.
 priv struct Reel { skip: f64 = 0.0, long: f64, up: f64 = 0.01, down: f64 = 0.05, speed: f64 = 1.0, pan: f32 = 0.0, gain: f64 = 1.0 }
 priv fn play_tape(mut tr: audio.sfx.Track, b: audio.Buffer, film_s: f32, r: Reel) {
@@ -123,6 +150,22 @@ priv fn voice(mut tr: audio.sfx.Track, floor: f64, shelf: f64, air: f32) {
         under[i % 2] += c * (x - under[i % 2])
         tr.samples[i] = under[i % 2] + air * (x - under[i % 2])
     }
+}
+
+/// Silence between two instants: everything shuts in `fall` seconds and opens again, at once, on `to`.
+priv struct Shut { from: f32, to: f32, fall: f32 = 0.012, left: f32 = 0.0 }
+/// The gain of the whole desk, one value per millisecond.
+priv fn shutter(n: u64, all: [Shut]) -> Vec<f32> {
+    let g: Vec<f32> = Vec.filled(n, 1.0)
+    for s in all {
+        let a = ((s.from - s.fall) * 1000.0).to_u64()
+        let z = (s.to * 1000.0).to_u64()
+        for i in a..z {
+            if i >= n { break }
+            g[i] = std.f32.min(g[i], std.f32.max(1.0 - (i - a).to_f32() / (s.fall * 1000.0), s.left))
+        }
+    }
+    g
 }
 
 /// Room made for one sound: everything else goes down to `to` from `lead` seconds before `t`, for `long` seconds.
@@ -228,14 +271,20 @@ priv struct Shelf { racket: audio.Buffer, table: audio.Buffer, dry: audio.Buffer
     metal: audio.Buffer, whips: audio.Buffer, murmur: audio.Buffer, ooh: audio.Buffer, roar: audio.Buffer, claps: audio.Buffer, soles: audio.Buffer
     huh: audio.Buffer, long_air: audio.Buffer, big_air: audio.Buffer, slow_air: audio.Buffer, thunder: audio.Buffer
     blast: audio.Buffer, long_blast: audio.Buffer, heart: audio.Buffer, climb: audio.Buffer, cymbal: audio.Buffer
-    contactor: audio.Buffer, hum: audio.Buffer, intake: audio.Buffer, jet: audio.Buffer, turbo: audio.Buffer, relaunch: audio.Buffer }
+    contactor: audio.Buffer, hum: audio.Buffer, jet: audio.Buffer, turbo: audio.Buffer, relaunch: audio.Buffer
+    buzz: audio.Buffer, pop: audio.Buffer, stray: audio.Buffer, breath: audio.Buffer, pulse: audio.Buffer, blink: audio.Buffer, blinks: audio.Buffer
+    switchboard: audio.Buffer, gasp: audio.Buffer, whoa: audio.Buffer, cough: audio.Buffer, palm: audio.Buffer, dive: audio.Buffer, whirl: audio.Buffer
+    charge: audio.Buffer, slam: audio.Buffer, slide: audio.Buffer, shout: audio.Buffer, spark: audio.Buffer }
 priv fn shelf() -> Shelf needs { std.sys.Fs, std.sys.Stdio } {
     Shelf {
         racket: tape("raquette"), table: tape("table"), dry: tape("sec"), breaker: tape("disjoncteur"), taiko: tape("taiko")
         metal: tape("metal"), whips: tape("fouets"), murmur: tape("murmure"), ooh: tape("oh"), roar: tape("clameur"), claps: tape("applaudissements"), soles: tape("semelles")
         huh: tape("huh"), long_air: tape("souffle-long"), big_air: tape("souffle-fort"), slow_air: tape("passe"), thunder: tape("tonnerre")
         blast: tape("boum"), long_blast: tape("boum-long"), heart: tape("coeur"), climb: tape("montee"), cymbal: tape("cymbale")
-        contactor: tape("contacteur"), hum: tape("ronflement"), intake: tape("aspiration"), jet: tape("jet"), turbo: tape("turbo"), relaunch: tape("relance")
+        contactor: tape("contacteur"), hum: tape("ronflement"), jet: tape("jet"), turbo: tape("turbo"), relaunch: tape("relance")
+        buzz: tape("gresillement"), pop: tape("pop"), stray: tape("bille"), breath: tape("souffle-nez"), pulse: tape("coeur-clair"), blink: tape("cligne"), blinks: tape("clignes")
+        switchboard: tape("bascule"), gasp: tape("stupeur"), whoa: tape("whoa"), cough: tape("toux"), palm: tape("paume"), dive: tape("plongeon"), whirl: tape("toupie")
+        charge: tape("charge"), slam: tape("boulet"), slide: tape("glisse"), shout: tape("foule-cri"), spark: tape("etincelle")
     }
 }
 /// Where the crowd gets up on its tape: three seconds of rise come before it.
@@ -264,18 +313,38 @@ priv fn swell_to(mut d: Desk, k: Shelf, t: f32, long: f64, gain: f64) {
 /// A passage of the score, cut on the picture.
 priv fn score(mut d: Desk, name: str, t: f32, r: Reel) needs { std.sys.Fs, std.sys.Stdio } { play_tape(mut d.bed, tape(name), t, r) }
 
-/// The lamps die, a man stands in the dark, a beam finds him, the hall opens, and the table waits.
+/// A passage of the new cut: its attack lies 0.100 s into the tape and falls on `t`.
+priv fn accent(mut d: Desk, name: str, t: f32, long: f64, down: f64, gain: f64) needs { std.sys.Fs, std.sys.Stdio } { score(mut d, name, t - 0.003, Reel { skip: 0.097, long: long + 0.003, up: 0.002, down, gain }) }
+priv fn seen(scene_s: f32) -> f32 { bloodshot.salle_stj.film_at(scene_s) }
+
+/// The sign, the lamps, a man in the dark, eyes, the hit, and the show up to the first picture of the match, at `until`.
 priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.Stdio } {
+    // The sign. The lamp over it buzzes, strikes again, and pops.
+    let neon = audio.sfx.Track.new(cue_ns(2.6), RATE)
+    play_tape(mut neon, k.buzz, 0.0, Reel { long: 2.5, up: 0.003, down: 0.1, pan: 0.15, gain: 1.75 })
+    let level: Vec<[f32; 2]> = []
+    for i in 0..16u64 {
+        let from = i.to_f32() / 30.0
+        level.push([from, 0.10 + 0.62 * SIGN[i]])
+        level.push([from + 0.030, if i == 5 { 0.05 } else { 0.10 + 0.62 * SIGN[i] }])
+    }
+    for q in [[0.62f32, 0.30], [HICCUP, 0.26], [HICCUP + 0.004, 0.05], [HICCUP + 0.060, 0.05], [HICCUP + 0.066, 0.50], [HICCUP + 0.25, 0.26], [2.10, 0.24], [2.35, 0.0]] { level.push(q) }
+    ride_track(mut neon, level.view_of())
+    d.works.mix_buffer(neon.to_buffer(), 0, 0.0)
+    for t in [0.100f32, 0.3333, 0.4333, 0.500, HICCUP + 0.066] { play_tape(mut d.works, k.breaker, t, Reel { skip: 1.5, long: 0.05, up: 0.0004, down: 0.04, speed: 1.7, pan: 0.15, gain: 0.50 }) }
+    play_tape(mut d.works, k.pop, POP, Reel { long: 0.68, up: 0.0004, down: 0.1, pan: 0.15, gain: 0.95 })
+
+    // The lamps, group by group.
     let lamp: u64 = 0
-    let dark = bloodshot.salle_stj.CUT_HERO
     for c in bloodshot.salle_stj.CUES {
-        let t = c.t
+        let t = seen(c.t)
         let n = lamp.to_f64()
         match c.kind {
             .LampOff => {
                 let pan = std.f32.clamp(c.pan * 3.0, -0.8, 0.8)
-                // One contactor per group, a little deeper each time. Its share of the hum sinks with it, so the hum goes down in steps.
+                // One contactor per group, a little deeper each time, and a dry switch on it. Its share of the hum sinks with it, so the hum goes down in steps.
                 play_tape(mut d.works, k.contactor, t - 0.004, Reel { skip: (lamp % 4).to_f64(), long: 0.98, up: 0.002, down: 0.35, speed: 1.06 - 0.035 * n, pan, gain: CLUNK * (0.85 + 0.04 * n) })
+                play_tape(mut d.works, k.breaker, t - BREAK_LAG[lamp * 3 % 4], Reel { skip: 0.5 * (lamp * 3 % 4).to_f64(), long: 0.40, up: 0.0004, down: 0.2, speed: 1.0 - 0.03 * n, pan, gain: 0.38 + 0.04 * n })
                 play_tape(mut d.works, k.hum, 0.0, Reel { long: t.to_f64() + 0.34, up: 0.6, down: 0.36, pan: 0.6 * pan, gain: HUM / LAMPS })
                 lamp += 1
             }
@@ -283,37 +352,56 @@ priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.
         }
     }
 
-    // The first drums of the score come in under the lamps; their accent falls on the cut to the man. Then nothing.
-    let mute = FACE_HIT - 0.95
-    score(mut d, "m-sombre", dark - 2.0, Reel { long: (mute - dark + 2.0).to_f64(), up: 1.6, down: 0.10, gain: 0.95 })
-    play_tape(mut d.works, k.soles, mute + 0.40, Reel { skip: 0.5, long: 0.24, up: 0.003, down: 0.06, pan: -0.15, gain: 0.26 })
+    // The dark. The first drums of the score have come in under the lamps; their accent falls on the cut. A foot that taps,
+    // a ball that nobody sees, a heart, and a breath that stops.
+    let dark = seen(bloodshot.salle_stj.CUT_HERO)
+    let clac = seen(FACE_LIT)
+    score(mut d, "m-sombre", dark - 2.0, Reel { long: 3.80, up: 1.4, down: 0.35, gain: 0.95 })
+    for i in 0..2u64 {
+        d.works.strike(cue_ns(seen(TAPS[i])), .Wood, 270.0, 70.0, 0.7, 0.0, 0.55)
+        play_tape(mut d.works, k.soles, seen(TAPS[i]), Reel { skip: 1.5, long: 0.06, up: 0.001, down: 0.05, speed: 0.55, gain: 0.50 })
+    }
+    play_tape(mut d.works, k.stray, dark + 0.52, Reel { long: 1.50, up: 0.001, down: 0.30, gain: 0.60 })
+    for i in 0..3u64 { play_tape(mut d.works, k.pulse, [4.30f32, 4.86, 5.42][i], Reel { long: 0.70, up: 0.001, down: 0.2, gain: 0.50 + 0.10 * i.to_f64() }) }
+    play_tape(mut d.works, k.breath, clac - 0.64, Reel { long: 0.56, up: 0.05, down: 0.05, gain: 0.32 })
 
-    // Clac: one dry switch, a contactor and a breaker together, and the hall answers. He does not understand.
-    play_tape(mut d.works, k.contactor, FACE_HIT - 0.004, Reel { skip: 1.0, long: 0.90, up: 0.0005, down: 0.4, speed: 0.92, gain: 1.35 })
-    play_tape(mut d.works, k.breaker, FACE_HIT, Reel { skip: 0.0, long: 0.60, up: 0.0005, down: 0.3, speed: 0.80, gain: 1.05 })
-    impact(mut d, k, FACE_HIT, 0.22, 0.0)
-    score(mut d, "m-rayon", FACE_HIT + 0.02, Reel { long: 1.15, up: 0.02, down: 0.55, gain: 0.50 })
-    play_tape(mut d.voices, k.huh, HUH_AT, Reel { long: 0.60, up: 0.002, down: 0.05, gain: HUH })
+    // Clac: one dry switch, and the hall answers. He does not understand. It stays well under the hit to come.
+    play_tape(mut d.works, k.contactor, clac - 0.004, Reel { skip: 1.0, long: 0.90, up: 0.0005, down: 0.4, speed: 0.92, gain: 0.62 })
+    play_tape(mut d.works, k.breaker, clac - BREAK_LAG[0], Reel { skip: 0.0, long: 0.60, up: 0.0005, down: 0.3, speed: 0.80, gain: 0.58 })
+    score(mut d, "m-rayon", clac + 0.02, Reel { long: 1.15, up: 0.02, down: 0.45, gain: 0.50 })
+    play_tape(mut d.voices, k.huh, seen(HUH_AT), Reel { long: 0.60, up: 0.002, down: 0.05, gain: HUH })
+    play_tape(mut d.works, k.buzz, clac + 0.03, Reel { skip: 1.0, long: 1.17, up: 0.05, down: 0.02, gain: 0.34 })
 
-    // The black hall: nothing but a hum far away and one heartbeat, then a breath that is cut off by the switch.
-    let back = bloodshot.salle_stj.CUT_BACK
-    play_tape(mut d.works, k.hum, back, Reel { long: (OPEN - back).to_f64(), up: 0.10, down: 0.03, gain: 0.05 })
-    play_tape(mut d.works, k.heart, back + 0.10, Reel { skip: 0.48, long: 0.60, up: 0.004, down: 0.15, speed: 1.15, gain: 0.30 })
-    swell_to(mut d, k, OPEN - 0.03, 0.40, 0.55)
-    // Every switch of the hall at once.
-    for i in 0..4u64 { play_tape(mut d.works, k.contactor, OPEN - 0.004 + 0.003 * i.to_f32(), Reel { skip: i.to_f64(), long: 0.90, up: 0.0005, down: 0.35, speed: 0.90 + 0.06 * i.to_f64(), pan: 0.4 * (i.to_f32() - 1.5), gain: 0.55 }) }
+    // Black. The eyes: a pair, a pair, then the whole stand, a whisper, and nothing.
+    let back = seen(bloodshot.salle_stj.CUT_BACK)
+    play_tape(mut d.works, k.breaker, back, Reel { skip: 0.5, long: 0.30, up: 0.0005, down: 0.2, speed: 0.8, gain: 0.16 })
+    for i in 0..3u64 { play_tape(mut d.works, k.blink, seen(EYES[i]), Reel { skip: 0.25 * [0u64, 2, 3][i].to_f64(), long: 0.24, up: 0.0005, down: 0.06, gain: 0.26 }) }
+    play_tape(mut d.works, k.blink, seen(GLANCE), Reel { skip: 1.25, long: 0.05, up: 0.0005, down: 0.03, speed: 1.3, gain: 0.09 })
+    play_tape(mut d.works, k.blinks, seen(EYES_ALL), Reel { skip: 0.085, long: 0.215, up: 0.001, down: 0.01, gain: 0.28 })
 
-    // Everything opens on the brass, and stops for the table.
-    let table = bloodshot.salle_stj.CUT_TABLE
-    let flight = bloodshot.salle_stj.CUT_SHOW
-    impact(mut d, k, OPEN, 1.40, 0.0)
-    score(mut d, "m-coup", OPEN - 0.07, Reel { long: (table - OPEN).to_f64() + 0.55, up: 0.002, down: 0.60, gain: 1.05 })
-    play_tape(mut d.works, k.whips, bloodshot.salle_stj.SIDES_AT - 0.10, Reel { skip: 0.0, long: 0.45, up: 0.02, down: 0.2, speed: 0.8, pan: -0.7, gain: 0.22 })
-    play_tape(mut d.works, k.slow_air, table - 0.62, Reel { long: 1.5, up: 0.05, down: 0.5, gain: 0.20 })
-    score(mut d, "m-table", table - 0.05, Reel { long: (flight - table).to_f64() + 0.35, up: 0.35, down: 0.50, gain: 0.80 })
-    // The rise to the match, cut on the face.
-    impact(mut d, k, flight, 0.60, 0.0)
-    score(mut d, "m-montee", flight - 0.07, Reel { long: (until - flight).to_f64() + 0.12, up: 0.06, down: 0.05, gain: 1.0 })
+    // The hit: every switch, the brass, white light. The rows follow, relay after relay.
+    let open = seen(bloodshot.salle_stj.BIG_HIT)
+    let table = seen(bloodshot.salle_stj.CUT_TABLE)
+    let flight = seen(bloodshot.salle_stj.CUT_SHOW)
+    impact(mut d, k, open, 1.40, 0.0)
+    play_tape(mut d.works, k.switchboard, open, Reel { long: 1.85, up: 0.0004, down: 0.5, gain: 0.88 })
+    play_tape(mut d.hits, k.slam, open, Reel { long: 1.2, up: 0.0004, down: 0.6, speed: 0.92, gain: 1.15 })
+    accent(mut d, "m-coup", open, (SECOND - open).to_f64() + 0.06, 0.16, 1.15)
+    // The second accent: the show starts, and the hall gets to its feet.
+    impact(mut d, k, SECOND, 1.0, 0.0)
+    play_tape(mut d.hits, k.slam, SECOND, Reel { long: 0.9, up: 0.0004, down: 0.6, speed: 1.12, gain: 0.55 })
+    accent(mut d, "m-show", SECOND, (table - SECOND).to_f64() + 0.06, 0.08, 1.10)
+    play_tape(mut d.works, k.whips, SECOND - 0.10, Reel { skip: 0.0, long: 0.45, up: 0.02, down: 0.2, speed: 0.8, pan: -0.7, gain: 0.30 })
+    // The table, a step back; then the flight, up to the face of the server.
+    play_tape(mut d.works, k.slow_air, table - 0.62, Reel { long: 1.5, up: 0.05, down: 0.5, gain: 0.22 })
+    impact(mut d, k, table, 0.45, 0.0)
+    accent(mut d, "m-table", table, (flight - table).to_f64() + 0.06, 0.08, 0.90)
+    impact(mut d, k, flight, 0.75, 0.0)
+    play_tape(mut d.hits, k.slam, flight, Reel { long: 0.8, up: 0.0004, down: 0.6, speed: 1.18, gain: 0.40 })
+    accent(mut d, "m-montee", flight, (until - flight).to_f64() + 0.12, 0.10, 1.0)
+    play_tape(mut d.works, k.long_air, flight - 0.05, Reel { skip: 0.1, long: 1.7, up: 0.15, down: 0.8, speed: 1.25, pan: 0.3, gain: 0.16 })
+    impact(mut d, k, seen(bloodshot.salle_stj.LAST_ACCENT), 0.60, 0.0)
+    impact(mut d, k, until, 0.55, 0.0)
     swell_to(mut d, k, until, (until - flight).to_f64(), 0.9)
 }
 
@@ -354,7 +442,7 @@ priv fn spin_sound(mut d: Desk, k: Shelf, t: f32, pan: f32, w: f64, long: f64) {
 }
 
 /// `left` and `right` are the players; the events of `court` say who touched the ball and when.
-/// The match starts `offset` film seconds in, and the buffer lasts `offset + FILM_S`.
+/// The match starts `offset` film seconds in (`salle_stj.MATCH_ON` in the film), and the buffer lasts `offset + FILM_S`.
 priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> audio.Buffer needs { std.sys.Fs, std.sys.Stdio } {
     let k = shelf()
     let whole = offset + FILM_S
@@ -381,7 +469,7 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     }
     let point = offset + heard_at(point_w)
     let logo = offset + LOGO_HIT
-    let show = offset >= bloodshot.salle_stj.PROLOGUE_S
+    let show = offset + 0.0005 >= bloodshot.salle_stj.MATCH_ON
     if show { prologue(mut d, k, offset) }
 
     // --- The ball.
@@ -395,7 +483,9 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
         let pan = std.f32.clamp(e.p.x * 0.55, -0.85, 0.85)
         let hard = std.f32.clamp(e.speed / 16.0, 0.10, 1.0).to_f64()
         let slow = std.f32.clamp((0.45 - pace(m)) / 0.25, 0.0, 1.0).to_f64()
-        d.under_ball.push(Dip { t, long: if slow > 0.0 { 0.10 } else { 0.06 }, to: 0.50, lead: 0.055 })
+        // The winner and its landing are hits as much as clicks: there the click and the hit share the instant.
+        let last = e.w == point_w || t == win
+        d.under_ball.push(Dip { t, long: if last { 0.02 } else if slow > 0.0 { 0.10 } else { 0.06 }, to: if last { 0.85 } else { 0.50 }, lead: 0.055 })
         contacts.push(Contact { t, pan, hard: if e.w == point_w { 1.0 } else { hard }, nth, wood: e.by != 0u8, slow })
     }
     spin_sound(mut d, k, loop_at, -0.35, 1.0, 0.20)
@@ -404,64 +494,108 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     shoes(mut d.works, k, left, offset)
     shoes(mut d.works, k, right, offset)
 
-    // --- Face to face. The climax rings out over the hush, with the deep drums of the score under it.
+    // --- Face to face. The last accent rings out over the hush, with the deep drums of the score under it. A heart, someone
+    // coughs far up, the ball in the open hand, a sole. Then the toss, and nobody breathes.
+    score(mut d, "m-service", offset, Reel { long: 4.4, up: 0.004, down: 1.2, gain: 1.25 })
+    for i in 0..3u64 { play_tape(mut d.works, k.pulse, offset + [0.46f32, 1.20, 2.04][i], Reel { long: 0.70, up: 0.001, down: 0.2, gain: [0.48f64, 0.54, 0.66][i] }) }
+    play_tape(mut d.works, k.cough, offset + 0.80, Reel { long: 1.5, up: 0.001, down: 0.5, gain: 0.44 })
+    play_tape(mut d.works, k.palm, offset + 1.56, Reel { long: 0.55, up: 0.0005, down: 0.1, pan: -0.15, gain: 0.55 })
+    play_tape(mut d.works, k.soles, offset + 1.80, Reel { skip: 1.0, long: 0.22, up: 0.004, down: 0.08, speed: 0.90, pan: -0.25, gain: 0.32 })
+    play_tape(mut d.works, k.whips, offset + 1.93, Reel { skip: 0.6, long: 0.45, up: 0.04, down: 0.25, speed: 0.7, pan: -0.15, gain: 0.28 })
     play_tape(mut d.ball, k.whips, serve - 0.14, Reel { skip: 0.6, long: 0.45, up: 0.04, down: 0.2, speed: 0.8, pan: -0.3, gain: 0.12 })
     brush(mut d.ball, serve, 0.10, -0.4, 0.20)
-    score(mut d, "m-service", offset, Reel { long: 4.4, up: 0.004, down: 1.2, gain: 0.85 })
 
-    // --- The rally. The score climbs for four seconds and breaks off on our last ball.
-    let lead: f32 = 4.07
-    score(mut d, "m-echange", win - lead, Reel { long: lead.to_f64() + 1.9, up: 0.9, down: 1.5, gain: 1.0 })
+    // --- The rally. The score climbs for four seconds and breaks off just before our last ball.
+    let lead: f32 = 5.27
+    score(mut d, "m-echange", win - lead, Reel { long: lead.to_f64() + 1.9, up: 1.0, down: 1.5, gain: 1.0 })
+    play_tape(mut d.works, k.dive, offset + CUT_DIVE - 0.06, Reel { long: 1.55, up: 0.01, down: 0.3, gain: 0.55 })
     impact(mut d, k, loop_at, 0.55, -0.2)
+    play_tape(mut d.works, k.whirl, offset + CUT_SPIN - 0.03, Reel { skip: 0.1, long: (CUT_COUNTER - CUT_SPIN).to_f64() + 0.10, up: 0.04, down: 0.08, speed: 1.2, gain: 0.34 })
     if reply > 0.0 { impact(mut d, k, reply, 0.50, 0.3) }
-    swell_to(mut d, k, win - 0.045, 2.2, 0.7)
 
-    // --- The last ball, almost still: a blast that sinks, air, the hum of the ball, a heart.
-    // Air is drawn into the racket, and the ball leaves like a jet that the slow motion catches.
-    play_tape(mut d.works, k.intake, win - 0.49, Reel { long: 0.455, up: 0.05, down: 0.008, gain: 0.62 })
-    impact(mut d, k, win, 1.0, 0.0)
-    play_tape(mut d.works, k.jet, win + 0.012, Reel { long: 1.28, up: 0.004, down: 0.4, gain: 1.15 })
+    // --- The aura: a charge that climbs, sixty milliseconds of nothing, and the hardest hit of the match.
+    let hold: f32 = 0.060
+    play_tape(mut d.works, k.charge, win - hold - 0.70, Reel { long: 0.70, up: 0.002, down: 0.003, gain: 1.75 })
+    d.under_hits.push(Dip { t: win - 0.70, long: 0.60, to: 0.36, lead: 0.05 })
+    swell_to(mut d, k, win - hold, 1.2, 0.6)
+    impact(mut d, k, win, 1.45, 0.0)
+    play_tape(mut d.hits, k.slam, win, Reel { long: 1.2, up: 0.0004, down: 0.6, speed: 0.86, gain: 2.5 })
+
+    // --- The last ball, almost still: air, the ball that turns, a heart. It leaves like a jet that the slow motion catches.
+    play_tape(mut d.works, k.jet, win + 0.012, Reel { long: 1.28, up: 0.004, down: 0.4, gain: 1.05 })
     d.under_hits.push(Dip { t: win + 0.02, long: 0.40, to: 0.55 })
     let turn_i = std.num.min(((win_w - SERVE_W) / DT).to_u64() + 2, court.turn.len() - 1)
     let turns = court.turn[turn_i].length() / std.f32.TAU
-    spinning(mut d.works, offset, win - offset + 0.12, AWAY - 0.02, turns * 0.55, 0.16)
-    play_tape(mut d.works, k.slow_air, win + 0.30, Reel { skip: 0.25, long: 1.2, up: 0.30, down: 0.6, speed: 0.55, pan: 0.15, gain: 0.32 })
-    for i in 0..2u64 { play_tape(mut d.works, k.heart, win + 0.42 + 0.74 * i.to_f32(), Reel { skip: 0.48, long: 0.72, up: 0.004, down: 0.15, speed: 1.15, gain: 0.36 + 0.08 * i.to_f64() }) }
+    spinning(mut d.works, offset, win - offset + 0.12, AWAY - 0.02, turns * 0.55, 0.13)
+    play_tape(mut d.works, k.whirl, offset + CUT_COMET - 0.05, Reel { long: (CUT_WIDE - CUT_COMET).to_f64() + 0.08, up: 0.08, down: 0.05, gain: 0.90 })
+    for i in 0..2u64 { play_tape(mut d.works, k.pulse, offset + CUT_COMET + 0.10 + 0.42 * i.to_f32(), Reel { long: 0.70, up: 0.001, down: 0.2, gain: 0.42 }) }
 
-    // --- Time lets go: the ball shoots off, faster and faster, into a gap as short as a blink.
+    // --- Low behind the visitor: the ball comes, faster and faster, into a gap as short as a blink.
     let gap: f32 = 0.045
     let rush = (point - gap - offset - AWAY).to_f64()
     play_tape(mut d.works, k.turbo, offset + AWAY, Reel { long: rush, up: 0.03, down: 0.010, speed: 0.495 / rush, gain: 1.45 })
     d.under_hits.push(Dip { t: offset + AWAY + 0.10, long: point - offset - AWAY - 0.12, to: 0.55, lead: 0.05 })
 
-    // --- It lands: a wave opens from the table, the ball is thrown on, and everything comes back.
-    play_tape(mut d.works, k.relaunch, point, Reel { long: 1.45, up: 0.0005, down: 0.5, gain: 1.45 })
+    // --- It lands: a wave opens from the table and the ball is thrown on, past him. He slides, his sole cries, and it is over.
+    play_tape(mut d.works, k.relaunch, point, Reel { long: 1.45, up: 0.0005, down: 0.5, gain: 1.35 })
+    play_tape(mut d.hits, k.slam, point, Reel { long: 0.8, up: 0.0004, down: 0.5, speed: 1.05, gain: 0.72 })
+    play_tape(mut d.works, k.turbo, point + 0.07, Reel { long: 0.49, up: 0.06, down: 0.05, speed: 1.0, pan: 0.5, gain: 0.75 })
+    play_tape(mut d.works, k.slide, offset + 9.79, Reel { long: 0.74, up: 0.004, down: 0.1, pan: 0.2, gain: 1.35 })
     d.under_hits.push(Dip { t: point + 0.02, long: 0.42, to: 0.55 })
-    let back_in = 0.80
-    score(mut d, "m-retour", point - back_in, Reel { long: 0.80 + 1.25, up: 0.10, down: 0.25, gain: 1.15 })
+    score(mut d, "m-retour", point - 0.80, Reel { long: 0.80 + 1.25, up: 0.10, down: 0.25, gain: 1.15 })
     swell_to(mut d, k, point - gap, 1.3, 0.75)
-    impact(mut d, k, point, 1.30, 0.0)
-    // The last bars of the score, up to their final chord on the logo.
-    score(mut d, "m-fin", logo - 1.07, Reel { long: (whole - logo).to_f64() + 1.05, up: 0.22, down: 0.9, gain: 1.15 })
-    swell_to(mut d, k, logo, 1.0, 0.7)
+    impact(mut d, k, point, 1.00, 0.0)
+
+    // --- The hall shouts twice, on the letters in the picture. Everything else makes room, for the club's own voice too.
+    let tcho = offset + TCHO
+    let club = club_voice()
+    let alone = club.samples.len() < 64
+    play_tape(mut d.voices, k.shout, tcho - 0.05, Reel { long: 1.48, up: 0.001, down: 0.3, gain: if alone { 0.66 } else { 0.34 } })
+    if !alone { play_tape(mut d.voices, club, tcho, Reel { long: 1.6, up: 0.001, down: 0.15, gain: 0.95 }) }
+    d.under_voice.push(Dip { t: tcho, long: 0.86, to: 0.56, lead: 0.07 })
+
+    // The last bars of the score, up to their final chord on the logo; it dies away by itself, and the light sparkles once.
+    score(mut d, "m-fin", logo - 1.07, Reel { long: (whole - logo).to_f64() + 1.07, up: 0.22, down: 0.6, gain: 1.20 })
+    swell_to(mut d, k, logo, 1.0, 0.6)
     impact(mut d, k, logo, 1.20, 0.0)
+    play_tape(mut d.hits, k.slam, logo, Reel { long: 1.0, up: 0.0004, down: 0.6, speed: 0.92, gain: 0.55 })
+    play_tape(mut d.works, k.spark, offset + SHINE, Reel { long: 1.45, up: 0.0005, down: 0.3, gain: 0.46 })
+    for i in 0..2u64 {
+        let g = [1.0f64, 0.55][i]
+        play_tape(mut d.works, k.table, offset + LOGO_BALL[i] - 0.003, Reel { skip: 0.5 * i.to_f64(), long: 0.12, up: 0.0004, down: 0.06, speed: 1.05, pan: 0.2, gain: 1.05 * g })
+        play_tape(mut d.works, k.dry, offset + LOGO_BALL[i] - 0.003, Reel { skip: 0.5 * i.to_f64(), long: 0.10, up: 0.0004, down: 0.05, speed: 1.0, pan: 0.2, gain: 0.55 * g })
+        play_tape(mut d.works, k.spark, offset + GLINTS[i], Reel { skip: 0.18, long: 0.75, up: 0.02, down: 0.3, speed: 1.12, pan: -0.2, gain: 0.16 })
+    }
 
-    if show { d.under_voice.push(Dip { t: HUH_AT, long: 0.40, to: 0.45, lead: 0.05 }) }
+    if show { d.under_voice.push(Dip { t: seen(HUH_AT), long: 0.40, to: 0.45, lead: 0.05 }) }
 
-    // --- The people. They come with the show, hush for the serve, lean in during the rally and get up on the point.
-    let first: f32 = if show { OPEN } else { 0.0 }
-    play_tape(mut d.people, k.murmur, first, Reel { long: (win + 0.3 - first).to_f64(), up: 1.0, down: 0.3, gain: 0.55 })
+    // --- The people. A whisper in the black, a gasp under the light, then on their feet; hushed for the serve; up on the point.
+    let first: f32 = if show { 6.95 } else { 0.0 }
+    let stand = audio.sfx.Track.new(len, RATE)
+    play_tape(mut stand, k.murmur, first, Reel { long: (win + 0.3 - first).to_f64(), up: 0.05, down: 0.3, gain: 0.55 })
+    let calm: [[f32; 2]; 14] = [
+        [7.05, if show { 0.0 } else { 0.4 }], [7.42, 0.30], [HUSH, 0.0], [8.10, 0.3], [SECOND, 1.0], [10.10, 0.9], [10.35, 0.5], [offset - 0.4, 1.0], [offset + 0.6, 0.34], [serve - 0.6, 0.26]
+        [serve + 0.3, 0.60], [win - 0.9, 1.0], [win - 0.07, 1.2], [win, 0.0]
+    ]
+    ride_track(mut stand, calm)
+    d.people.mix_buffer(stand.to_buffer(), 0, 0.0)
     if show {
-        play_tape(mut d.people, k.roar, OPEN - 0.45, Reel { skip: ROAR_AT - 0.45, long: 2.6, up: 0.30, down: 1.5, gain: 0.60 })
-        play_tape(mut d.people, k.roar, offset - 1.7, Reel { skip: ROAR_AT - 1.5, long: 2.9, up: 0.9, down: 1.2, gain: 0.45 })
-        ride_track(mut d.people, [[0.0, 1.0], [OPEN + 0.70, 1.0], [bloodshot.salle_stj.CUT_TABLE + 0.35, 0.28], [bloodshot.salle_stj.CUT_SHOW, 0.40], [offset - 0.4, 1.0]])
+        let open = seen(bloodshot.salle_stj.BIG_HIT)
+        let dazzled = bloodshot.salle_stj.TAKES[bloodshot.salle_stj.DAZZLE].at
+        play_tape(mut d.people, k.gasp, open + 0.03, Reel { long: 1.4, up: 0.002, down: 0.5, gain: 1.60 })
+        play_tape(mut d.people, k.roar, SECOND - 0.62, Reel { skip: 2.80, long: 1.35, up: 0.10, down: 0.45, gain: 1.30 })
+        play_tape(mut d.people, k.whoa, dazzled + 0.03, Reel { long: 1.12, up: 0.002, down: 0.3, gain: 1.25 })
+        play_tape(mut d.people, k.roar, dazzled + 0.4, Reel { skip: 4.6, long: 2.0, up: 0.5, down: 0.8, gain: 0.34 })
+        play_tape(mut d.people, k.roar, offset - 1.75, Reel { skip: ROAR_AT - 0.1, long: 2.3, up: 0.25, down: 0.9, gain: 0.62 })
     }
     if reply > 0.0 { play_tape(mut d.people, k.ooh, reply - 0.10, Reel { skip: 0.1, long: 1.0, up: 0.20, down: 0.50, speed: 1.08, gain: 0.55 }) }
-    ride_track(mut d.people, [[0.0, 1.0], [offset - 0.1, 1.0], [offset + 0.8, 0.45], [serve - 0.6, 0.28], [serve + 0.3, 0.40], [win - 0.9, 1.0], [win, 1.2], [win + 0.12, 0.10], [point, 0.10]])
-    // Held breath, then the whole hall at once.
-    play_tape(mut d.people, k.roar, point - 0.02, Reel { skip: ROAR_AT + 0.13, long: (whole - point).to_f64() + 0.02, up: 0.22, down: 1.4, gain: 1.45 })
-    play_tape(mut d.people, k.claps, point + 0.25, Reel { long: (whole - point).to_f64() - 0.25, up: 0.5, down: 1.2, gain: 0.50 })
-    ride_track(mut d.people, [[0.0, 1.0], [logo - 0.3, 1.0], [logo + 0.15, 0.55], [whole, 0.70]])
+    // Held breath, then the whole hall at once; it stays up until the last picture.
+    let over = audio.sfx.Track.new(len, RATE)
+    play_tape(mut over, k.roar, point - 0.02, Reel { skip: ROAR_AT + 0.13, long: (whole - point).to_f64() + 0.02, up: 0.35, down: 1.0, gain: 0.92 })
+    play_tape(mut over, k.claps, point + 0.25, Reel { long: (whole - point).to_f64() - 0.25, up: 0.5, down: 1.2, gain: 0.50 })
+    let glad: [[f32; 2]; 4] = [[logo - 0.3, 1.0], [logo + 0.15, 0.62], [logo + 1.2, 0.60], [whole, 0.55]]
+    ride_track(mut over, glad)
+    d.people.mix_buffer(over.to_buffer(), 0, 0.0)
 
     // --- The desk.
     voice(mut d.bed, 28.0, 2500.0, 1.12)
@@ -481,11 +615,22 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     make_room(mut d.bed, d.under_voice.view_of())
     make_room(mut d.hits, d.under_voice.view_of())
     make_room(mut d.people, d.under_voice.view_of())
+    make_room(mut d.works, d.under_voice.view_of())
     // Each contact is set against what plays just before it, so the ball stands out by the same step all along.
     for c in contacts { touch(mut d, k, c, std.num.max(std.num.min(BALL_OVER * (if c.t > loop_at - 1.0 { 1.3 } else { 1.0 }) * (1.0 + 0.45 * c.slow) * (if c.t == point { 2.3 } else if c.t == win { 1.35 } else { 1.0 }) * crowding(d, c.t), 5.5), 0.18)) }
     voice(mut d.ball, 110.0, 1800.0, BALL_AIR)
     in_the_hall(mut d.ball, 1.3, -15.0)
 
+    // Three silences: before the light, before the winner, before it lands. They cut the echoes too.
+    let silent: Vec<Shut> = [Shut { from: win - hold, to: win - 0.003, fall: 0.004 }, Shut { from: point - gap, to: point - 0.003, fall: 0.006 }]
+    if show {
+        silent.push(Shut { from: seen(FACE_LIT) - 0.07, to: seen(FACE_LIT) - 0.008, fall: 0.05, left: 0.05 })
+        silent.push(Shut { from: HUSH, to: seen(bloodshot.salle_stj.BIG_HIT) - 0.004, fall: 0.030 })
+        // And a blink of air before each accent, so that it is heard as one.
+        for c in [SECOND, seen(bloodshot.salle_stj.CUT_TABLE), seen(bloodshot.salle_stj.CUT_SHOW)] { silent.push(Shut { from: c - 0.055, to: c - 0.004, fall: 0.045, left: 0.35 }) }
+    }
+    silent.push(Shut { from: logo - 0.050, to: logo - 0.004, fall: 0.045, left: 0.6 })
+    let desk = shutter(d.bed.samples.len() / 96 + 2, silent.view_of())
     let breath: [f64; 2] = [0.0, 0.0]
     let out = audio.sfx.Track.new(len, RATE)
     // Nothing above 16 kHz: AAC encoders overshoot on it, and nobody hears it.
@@ -497,7 +642,9 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
         // A hall is never digitally silent: a breath of air runs under everything.
         breath[i % 2] += 0.18 * (out.white_noise() - breath[i % 2])
         let x = MIX[0] * d.works.samples[i] + MIX[1] * d.bed.samples[i] + MIX[2] * d.hits.samples[i] + MIX[3] * d.ball.samples[i] + MIX[4] * d.people.samples[i] + d.voices.samples[i]
-        let y = x.to_f64() + 0.0022 * breath[i % 2]
+        let ms = i / 96
+        let u = (i / 2 % 48).to_f32() / 48.0
+        let y = (x * (desk[ms] * (1.0 - u) + desk[ms + 1] * u)).to_f64() + 0.0022 * breath[i % 2]
         let z = std.f64.tanh(0.9 * y + 0.10 * edge[i % 2].step(y))
         for p in 0..2u64 {
             let j = 2 * p + i % 2
@@ -514,7 +661,7 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
         out.samples[j] *= g
         out.samples[j + 1] *= g
     }
-    out.master_clean(-14.2, -3.0)
+    out.master_clean(-14.0, -2.2)
 }
 
 /// Soles on a sports floor: real squeaks for the long steps, a dull press for the others.
