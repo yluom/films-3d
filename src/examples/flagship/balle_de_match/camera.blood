@@ -133,7 +133,7 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
         let u = (t - CUT_COUNTER) / (CUT_ROOF - CUT_COUNTER)
         // From the other side of the ball's line: the table on the left, he hits towards it, his face to the lens.
         let eye = v(1.14, 0.84, 0.96).lerp(v(1.26, 0.82, 0.86), u)
-        return lens(eye.add(hand.mul(0.6)), v(1.98, 0.36, 0.24), v(2.27, 0.27, 0.21), 21.0, 5.6, 4.0 - 4.0 * u)
+        return lens(eye.add(hand.mul(0.6)), v(1.98, 0.36, 0.24).lerp(v(2.16, 0.46, 0.06), ease((u - 0.25) / 0.55)), v(2.27, 0.27, 0.21), 21.0, 5.6, 4.0 - 4.0 * u)
     }
     if shot >= CUT_ROOF && shot < CUT_WINNER {
         let u = (t - CUT_ROOF) / (CUT_WINNER - CUT_ROOF)
@@ -168,8 +168,8 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
         let u = (t - CUT_JOY) / (CUT_LOGO - CUT_JOY)
         // Beside the glowing racket on the wall; it tilts up and opens with the arms.
         let up = ease((t - 10.35) / 1.25)
-        let eye = v(-0.36, 0.42, 0.20).lerp(v(-0.56, 0.38, 0.05), 0.7 * u + 0.3 * ease(u))
-        let aim = v(-2.12, 0.27, -0.76).lerp(v(-2.10, 0.42, -0.76), up)
+        let eye = v(-0.62, 0.42, 0.12).lerp(v(-0.80, 0.40, -0.05), 0.7 * u + 0.3 * ease(u))
+        let aim = v(-2.12, 0.38, -0.76).lerp(v(-2.10, 0.50, -0.76), up)
         return lens(eye.add(hand.mul(1.6)), aim, v(-2.05, 0.6, -0.78), 28.0 - 6.0 * up, 3.5, 2.0 * u)
     }
     if shot >= CUT_LOGO {
@@ -220,5 +220,5 @@ priv fn phone(c: bloodshot.Camera3D, clock: f32) -> bloodshot.Camera3D {
     if t < CUT_WIDE { return portrait_lens(c, 1.21, 0.125, 0.0) }
     if t < CUT_JOY { return portrait_lens(c, 1.84, 0.0, 0.0) }
     if t < CUT_LOGO { return portrait_lens(c, 1.70 + 0.47 * ease((t - CUT_JOY) / 1.4), -0.015, -0.035) }
-    return portrait_lens(c, 1.58, 0.0, -0.10)
+    return portrait_lens(c, 1.58, 0.0, -0.02)
 }

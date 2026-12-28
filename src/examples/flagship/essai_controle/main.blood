@@ -1,8 +1,0 @@
-/// The checker of the match point: runs every rule of controle.blood on the film's own functions and prints a report.
-namespace bloodshot.essai_controle
-
-pub fn main() -> u8 {
-    provide { std.sys.SystemFs, std.sys.SystemStdio } {
-        bloodshot.balle_de_match.control() catch { e => { std.sys.Stdio.eprintln("essai_controle: ${e.detail}"); 2u8 } }
-    }
-}

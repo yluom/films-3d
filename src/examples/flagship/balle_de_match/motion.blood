@@ -150,7 +150,9 @@ priv struct Grip { w: f32, p: bloodshot.V3, vel: bloodshot.V3, a: bloodshot.V3, 
 @derive(Copy)
 priv struct Feet { from: f32, to: f32, left: bloodshot.V3, right: bloodshot.V3, yaw: f32 }
 
-priv struct Player { side: Side, build: Build, bones: Vec<bloodshot.Transform3D>, racket: Vec<bloodshot.Transform3D>, feet: Vec<Feet> }
+priv struct Player { side: Side, build: Build, bones: Vec<bloodshot.Transform3D>, racket: Vec<bloodshot.Transform3D>, feet: Vec<Feet>
+    film: bool = false // Baked on the film's clock, so that slow motion of the ball does not freeze the acting.
+}
 
 @derive(Copy)
 priv struct Form {
@@ -298,7 +300,7 @@ priv fn stack(s: Side, b: Build, hips: bloodshot.V3, hip_turn: f32, turn: f32, l
     }
 }
 
-priv fn act(events: [Event], rally: Rally, who: u8, b: Build) -> Player { taped(who, b) }
+priv fn act(events: [Event], rally: Rally, who: u8, b: Build) -> Player { toon_act(who, rally, b) }
 
 // ---- Racket arm ----
 
@@ -416,14 +418,18 @@ priv fn shoulder(stern: bloodshot.V3, out: bloodshot.V3, up: bloodshot.V3, front
 priv fn blend(a: bloodshot.Transform3D, b: bloodshot.Transform3D, u: f32) -> bloodshot.Transform3D {
     placed(slerp(quat_of(a.x, a.y, a.z), quat_of(b.x, b.y, b.z), u), a.origin.lerp(b.origin, u))
 }
-priv fn clock(w: f32) -> (u64, f32) {
-    let q = std.f32.clamp(w * HZ, 0.0, BAKE_S * HZ - 2.0)
+/// The clock of the acting at world time `w`, and back.
+priv fn acting(p: Player, w: f32) -> f32 { if p.film { heard_at(w) } else { w } }
+priv fn clock(p: Player, t: f32) -> (u64, f32) {
+    let q = std.f32.clamp(t * HZ, 0.0, (p.racket.len() - 2).to_f32())
     let i = q.to_u64()
     (i, q - i.to_f32())
 }
 /// The whole skeleton at one instant.
-priv fn bones_at(p: Player, w: f32) -> Vec<bloodshot.Transform3D> {
-    let (i, u) = clock(w)
+priv fn bones_at(p: Player, w: f32) -> Vec<bloodshot.Transform3D> { bones_on(p, acting(p, w)) }
+/// The same on the clock of the acting.
+priv fn bones_on(p: Player, t: f32) -> Vec<bloodshot.Transform3D> {
+    let (i, u) = clock(p, t)
     let out: Vec<bloodshot.Transform3D> = []
     for j in 0..BONES { out.push(blend(p.bones[i * BONES + j], p.bones[(i + 1) * BONES + j], u)) }
     out
@@ -449,6 +455,6 @@ priv fn heed(b: Vec<bloodshot.Transform3D>, ball: bloodshot.V3) -> Vec<bloodshot
     out
 }
 priv fn racket_at(p: Player, w: f32) -> bloodshot.Transform3D {
-    let (i, u) = clock(w)
+    let (i, u) = clock(p, acting(p, w))
     blend(p.racket[i], p.racket[i + 1], u)
 }

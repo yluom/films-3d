@@ -1,227 +1,442 @@
-/// The ball in slow motion after our topspins, with light that tells two things. Its speed: hairs of light in the wake
-/// and sparks from the brush. Its topspin: crescents that hug the ball and roll forward over the top, as fast as it
-/// really spins, and a wake that sweeps up, as the air does behind a ball that dives.
+/// The ball drawn as in a modern animated film: bold shapes in flat club colours, living in the hall around it. A flame
+/// behind the fast ball, a star at each hit, a puff at each bounce, crescents that roll with the topspin, hoops. Nothing
+/// is ever faded: a shape is born from a point, and thins or shrinks to nothing. Lives are counted in film seconds.
 namespace bloodshot.balle_de_match
 
 /// World times of our two topspins.
 priv const LOOP_W: f32 = 3.56
 priv const WIN_W: f32 = 4.51
-/// The bead is a ball of one millimetre.
-priv const MM: f32 = 1000.0
-/// The visible topspin, turns a second: that of the winner.
+/// The visible topspin in the slow close-up, turns a second: that of the winner.
 priv const ROLLS: f32 = 62.0
 
-priv fn glow(tone: bloodshot.V3) -> bloodshot.Material3D {
-    bloodshot.Material3D { albedo: v(0.02, 0.02, 0.02), roughness: 0.6, emission: tone }
-}
-/// A long drop of light from `a` to `b`.
-priv fn streak(bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, a: bloodshot.V3, b: bloodshot.V3, wide: f32, tone: bloodshot.V3) {
-    let d = b.sub(a)
-    if d.length() < 0.0001 || wide < 0.00012 { return }
-    s.instance(bead, bloodshot.Transform3D.align_y(a.lerp(b, 0.5), d.unit()).scaled(MM * wide, MM * 0.85 * d.length(), MM * wide), glow(tone))
-}
-/// The same drop on the ball: during the exposure it goes on by `gone` and turns by `more` with the topspin, about `mid`.
-priv fn rolling_streak(bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, a: bloodshot.V3, b: bloodshot.V3, mid1: bloodshot.V3, more: f32, wide: f32, tone: bloodshot.V3) {
-    let d = b.sub(a)
-    if d.length() < 0.0001 || wide < 0.00012 { return }
-    let open = bloodshot.Transform3D.align_y(a.lerp(b, 0.5), d.unit())
-    let close = bloodshot.Transform3D { origin: mid1, ..open.rotated_about(v(0.0, 0.0, -1.0), more) }
-    let long = 0.85 * d.length()
-    s.moving_instance(bead, open.scaled(MM * wide, MM * long, MM * wide), close.scaled(MM * wide, MM * long, MM * wide), glow(tone))
-}
-/// How far the ball has rolled forward since the contact, in radians.
-priv fn rolled(age: f32) -> f32 { std.f32.TAU * ROLLS * age }
-/// The ball at `p`, rolled forward about an axis across its way.
-priv fn rolling(p: bloodshot.V3, age: f32) -> bloodshot.Transform3D {
-    bloodshot.Transform3D { origin: p, ..bloodshot.Transform3D {}.yaw(1.32).rotated_about(v(0.0, 0.10, -0.995).unit(), rolled(age)) }
-}
-/// `power` 1 is the winner; the first loop gets less. `since` is the world time of the contact.
-priv fn comet(r: Rally, bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, w: f32, w1: f32, since: f32, power: f32) {
-    let age = w - since
-    if age <= 0.0008 || power < 0.03 { return }
-    let thin = std.f32.min(power / 0.30, 1.0) // A dim streak is a dark one, so it thins out instead.
-    let ball = ball_at(r, w)
-    let gone = ball_at(r, w1).sub(ball)
-    let more = rolled(w1 - w)
-    let hot = v(4.8, 0.12, 2.1).mul(power)
-    let ice = v(0.40, 1.9, 5.4).mul(power)
-    let white = v(3.4, 3.6, 4.2).mul(power)
+priv const PINK: bloodshot.V3 = bloodshot.V3 { x: 1.55, y: 0.012, z: 0.42 }
+priv const ROSE: bloodshot.V3 = bloodshot.V3 { x: 2.3, y: 0.42, z: 1.25 }
+priv const MILK: bloodshot.V3 = bloodshot.V3 { x: 2.5, y: 2.5, z: 2.7 }
+priv const ICE: bloodshot.V3 = bloodshot.V3 { x: 0.18, y: 1.05, z: 2.3 }
 
-    // Topspin: seen from the public the top runs forward, so an angle grows from the top toward the front.
-    for c in 0..6u64 {
-        let z = [0.55f32, 0.0, -0.55, 0.30, -0.30, 0.0][c] * DRAWN
-        let ring = [1.16f32, 1.22, 1.16, 1.42, 1.42, 1.62][c] * DRAWN
-        let long = [2.5f32, 2.9, 2.5, 1.7, 1.7, 1.2][c]
-        let fat = [0.0015f32, 0.0019, 0.0015, 0.0009, 0.0009, 0.0006][c]
-        let head = rolled(age) + [0.0f32, 2.3, 4.4, 1.2, 3.6, 5.4][c]
-        let rad3 = if c < 3 { std.f32.sqrt(ring * ring - z * z) } else { ring }
-        let tone = if c == 1 || c == 5 { white } else if c == 2 || c == 3 { ice } else { hot }
-        for j in 0..34u64 {
-            let u = j.to_f32() / 34.0
-            let a = head - long * u
-            let b = head - long * (u + 1.0 / 34.0)
-            // The tail opens outward a little: it is thrown off.
-            let ra = rad3 * (1.0 + 0.16 * u * u)
-            let p = ball.add(v(ra * std.f32.sin(a), ra * std.f32.cos(a), z))
-            let q = ball.add(v(ra * std.f32.sin(b), ra * std.f32.cos(b), z))
-            let shape = std.f32.min(u * 9.0 + 0.25, 1.0) * (1.0 - u)
-            // It travels and rolls during the exposure, like the ball.
-            let p1 = ball.add(gone).add(v(ra * std.f32.sin(a + more), ra * std.f32.cos(a + more), z))
-            let q1 = ball.add(gone).add(v(ra * std.f32.sin(b + more), ra * std.f32.cos(b + more), z))
-            rolling_streak(bead, mut s, p, q, p1.lerp(q1, 0.5), more, fat * shape * thin, tone.mul((1.0 - u) * (1.0 - u)))
-        }
-    }
+/// Meshes of one unit, scaled when they are placed.
+priv struct Fx { orb: bloodshot.MeshId, drop: bloodshot.MeshId, star: bloodshot.MeshId, moon: bloodshot.MeshId, rings: Vec<bloodshot.MeshId>, card: bloodshot.MeshId, sky: bloodshot.Map3D }
 
-    // Speed: hairs of light are born on the ball and stay in the air behind it, so they stream away through the
-    // picture. They slide back a little faster than the air, lengthen as they go, and the topspin sweeps them up.
-    for i in 0u32..330u32 {
-        let born = since + 0.0004 + 0.00026 * i.to_f32()
-        let lag = (w - born) * 1.5
-        if lag <= 0.0 { break }
-        if lag > 0.034 { continue }
-        let q = [chance(900u32 + i * 4u32), chance(901u32 + i * 4u32), chance(902u32 + i * 4u32), chance(903u32 + i * 4u32)]
-        let r0 = DRAWN * std.f32.sqrt(q[0]) * 0.98
-        let turn = std.f32.TAU * q[1]
-        let long = std.f32.min(0.0015 + 0.55 * lag, (0.004 + 0.013 * q[2] * q[3]) * (0.8 + 16.0 * std.f32.min(age, 0.075)))
-        let tone = (if i % 4u32 == 0u32 { hot } else if i % 4u32 == 1u32 { ice } else { white }).mul(0.75 * (1.0 - lag / 0.034))
-        for j in 0..7u64 {
-            let u = j.to_f32() / 7.0
-            let g = lag + long * u
-            let h = lag + long * (u + 1.0 / 7.0)
-            if w - h < since { break }
-            let a = ball_at(r, w - g).add(v(0.0, r0 * std.f32.cos(turn) + 85.0 * g * g, r0 * std.f32.sin(turn)))
-            let b = ball_at(r, w - h).add(v(0.0, r0 * std.f32.cos(turn) + 85.0 * h * h, r0 * std.f32.sin(turn)))
-            streak(bead, mut s, a, b, 0.0008 * thin * (1.0 - 0.8 * u), tone.mul((1.0 - u) * (1.0 - u)))
-        }
-    }
-
-    // Topspin again: a pinwheel. Drops leave the rim where it turns and fly on along it.
-    for i in 0u32..215u32 {
-        let born = since + 0.0010 + 0.0004 * i.to_f32()
-        let old = w - born
-        if old <= 0.0 { break }
-        let life = 1.0 - old / (0.004 + 0.007 * chance(1500u32 + i))
-        if life <= 0.0 { continue }
-        let a = rolled(born - since) + std.f32.PI * (i % 2u32).to_f32()
+/// A tube of varying thickness on a circle of radius 1 in the plane xy. The angle grows from +y towards +x; the head is at 0.
+priv fn bent(span: f32, steps: u64, thick: f32 -> f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let sides: u64 = 14
+    for j in 0..steps + 1 {
+        let u = if span < 6.0 { std.f32.pow(j.to_f32() / steps.to_f32(), 1.7) } else { j.to_f32() / steps.to_f32() } // Finer at a head.
+        let a = -span * u
         let out = v(std.f32.sin(a), std.f32.cos(a), 0.0)
-        let along = v(std.f32.cos(a), -std.f32.sin(a), 0.0)
-        let from = ball.lerp(ball_at(r, born), 0.35).add(out.mul(DRAWN * 1.12)).add(v(0.0, 0.0, DRAWN * 1.3 * (chance(1700u32 + i) - 0.5)))
-        let fling = along.mul(5.2).add(out.mul(1.6))
-        let p = from.add(fling.mul(old))
-        streak(bead, mut s, p, p.sub(fling.mul(std.f32.min(0.0022, old))), 0.0009 * life * thin, (if i % 3u32 == 0u32 { ice } else { white }).mul(life))
+        for i in 0..sides {
+            let b = std.f32.TAU * i.to_f32() / sides.to_f32()
+            let n = out.mul(std.f32.cos(b)).add(v(0.0, 0.0, std.f32.sin(b)))
+            m.vertex(out.add(n.mul(thick(u))), n, u, i.to_f32() / sides.to_f32())
+        }
     }
+    for j in 0..steps {
+        for i in 0..sides {
+            let k = (i + 1) % sides
+            let (a, b) = (j * sides, (j + 1) * sides)
+            m.triangle(a + i, a + k, b + i)
+            m.triangle(a + k, b + k, b + i)
+        }
+    }
+    m
+}
+priv const RINGS: u64 = 28
+/// Tube over radius of ring `i` of the set.
+priv fn ring_ratio(i: u64) -> f32 { 0.006 * std.f32.pow(1.16, i.to_f32()) }
 
-    // Sparks leave the brush with less speed than the ball and burn out.
-    let from = ball_at(r, since)
-    let way = ball_at(r, since + 0.002).sub(from).mul(500.0)
-    for i in 0u32..70u32 {
-        let q = [chance(i * 5u32), chance(i * 5u32 + 1u32), chance(i * 5u32 + 2u32), chance(i * 5u32 + 3u32), chance(i * 5u32 + 4u32)]
-        let u = way.mul(0.25 + 0.80 * q[0]).add(v(1.6 * (q[1] - 0.5), 2.6 * (q[2] - 0.35), 2.6 * (q[3] - 0.5)))
-        let life = 1.0 - age / (0.030 + 0.045 * q[4])
-        if life <= 0.0 { continue }
-        let p = from.add(u.mul(age))
-        streak(bead, mut s, p, p.sub(u.mul(0.0008)), 0.0006, (if i % 3u32 == 0u32 { white } else { hot }).mul(life))
+priv fn make_fx(mut g: bloodshot.Geometry3D) -> Fx fails { bloodshot.Error } {
+    // A drop from its point at 0 to its round end at 1, one unit wide on each side.
+    let side: Vec<bloodshot.Profile3D> = []
+    for i in 0..33u64 {
+        let u = i.to_f32() / 32.0
+        let r = if u < 0.72 { std.f32.sin(0.5 * std.f32.PI * u / 0.72) * (0.55 + 0.45 * u / 0.72) } else { std.f32.sqrt(std.f32.max(1.0 - (u - 0.72) * (u - 0.72) / 0.0784, 0.0)) }
+        side.push(bloodshot.profile3d(std.f32.max(r, 0.001), u))
     }
+    // A comic star, two centimetres thick for a radius of ten.
+    let tips: Vec<bloodshot.Point2> = []
+    for i in 0..18u64 {
+        let a = std.f32.TAU * i.to_f32() / 18.0
+        let r = if i % 2 == 1 { 0.50f32 } else { [1.0f32, 0.80, 0.94, 0.78, 1.0, 0.84, 0.92, 0.78, 0.88][i / 2] }
+        tips.push(bloodshot.pt2(r * std.f32.cos(a), r * std.f32.sin(a)))
+    }
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    let star = bloodshot.Mesh3D.extrude_polygon(tips.view_of(), holes.view_of(), bloodshot.ExtrudeOptions { depth: 0.10 })
+    let rings: Vec<bloodshot.MeshId> = []
+    for i in 0..RINGS {
+        let k = ring_ratio(i)
+        rings.push(g.add(bent(std.f32.TAU, 96, |_u| k)))
+    }
+    // The sky of the slow close-up: wide bands of speed in the club's colours, hottest at the height of the ball.
+    let grain = bloodshot.fbm_tile(256u32, 256u32, 4u32, 3u32, 71u32)
+    let sky = bloodshot.Color2D.fill(1024u32, 512u32, bloodshot.Rgba2D { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })
+    for y in 0u32..512u32 {
+        let t = (y.to_f32() + 0.5) / 512.0
+        let far = std.f32.abs(t - 0.5) * 2.0
+        for x in 0u32..1024u32 {
+            let u = (x.to_f32() + 0.5) / 1024.0
+            let n = grain.sample(u * 1.0, t * 4.0, .Repeat, .Bilinear)
+            let n2 = grain.sample(u * 1.0 + 0.4, t * 9.0 + 0.3, .Repeat, .Bilinear)
+            let k = ui.clamp01(1.10 - 1.3 * far + 1.5 * (n - 0.5))
+            let c = v(0.060, 0.012, 0.26).lerp(v(0.16, 0.035, 0.80), k * k * (3.0 - 2.0 * k))
+            c = c.lerp(v(0.07, 0.42, 1.0), 0.85 * ease((n2 - 0.57) / 0.05))
+            c = c.lerp(v(0.85, 0.012, 0.36), 0.85 * ease((0.42 - n2) / 0.05) * ui.clamp01(0.35 + 1.4 * far))
+            sky.set(x, y, bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: 1.0 })
+        }
+    }
+    Fx {
+        orb: g.add(bloodshot.Mesh3D.icosphere(1.0, 4u32)), drop: g.add(bloodshot.Mesh3D.lathe(side.view_of(), 28)), star: g.add(star)
+        moon: g.add(bent(2.35, 80, |u| 0.15 * std.f32.sqrt(1.0 - (1.0 - ui.clamp01(u / 0.075)) * (1.0 - ui.clamp01(u / 0.075))) * (1.0 - u) + 0.0004)), rings: move rings
+        card: g.add(bloodshot.Mesh3D.panel()), sky: sky.upload_srgb(mut g)?
+    }
+}
+
+priv fn flat(tone: bloodshot.V3) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), roughness: 1.0, base_ior: 1.0, emission: tone }
+}
+/// Film time at which the world clock shows `w`.
+priv fn shown_at(w: f32) -> f32 {
+    let a: f32 = 0.0
+    let b: f32 = FILM_S
+    for _i in 0..26 {
+        let m = 0.5 * (a + b)
+        if world(m) < w { a = m } else { b = m }
+    }
+    0.5 * (a + b)
 }
 priv fn chance(i: u32) -> f32 {
     let x = std.f32.sin(i.to_f32() * 12.9898 + 4.1) * 43758.547
     x - std.f32.floor(x)
+}
+priv fn quick(u: f32) -> f32 { let k = 1.0 - ui.clamp01(u); 1.0 - k * k * k }
+
+/// Everything a shape needs to know: the film time when the shutter opens and closes, and the lens.
+@derive(Copy)
+priv struct View { t0: f32, t1: f32, eye: bloodshot.V3, way: bloodshot.V3 }
+priv fn view_from(c: bloodshot.Camera3D, t0: f32, t1: f32) -> View { View { t0, t1, eye: c.eye, way: c.target.sub(c.eye).unit() } }
+
+// ---- The ball: toy-like, stretched along its way, squashed by a hit ----
+
+/// `pose` made `k` times longer along `n`, with the same volume.
+priv fn stretched(pose: bloodshot.Transform3D, n: bloodshot.V3, k: f32) -> bloodshot.Transform3D {
+    let thin = 1.0 / std.f32.sqrt(k)
+    bloodshot.Transform3D {
+        x: pose.x.mul(thin).add(n.mul(n.dot(pose.x) * (k - thin))), y: pose.y.mul(thin).add(n.mul(n.dot(pose.y) * (k - thin)))
+        z: pose.z.mul(thin).add(n.mul(n.dot(pose.z) * (k - thin))), origin: pose.origin
+    }
+}
+/// The ball grows a little where the lens is far, so that a phone shows it.
+priv fn ball_size(far: f32) -> f32 { 1.05 + 0.40 * ease((far - 1.0) / 2.6) }
+priv fn bent_ball(r: Rally, pose: bloodshot.Transform3D, t: f32, eye: bloodshot.V3) -> bloodshot.Transform3D {
+    let far = pose.origin.distance(eye)
+    let big = ball_size(far)
+    let out = pose.scaled(big, big, big)
+    if world(t) < SERVE_W - 0.01 { return out }
+    let move_ = ball_at(r, world(t + 0.008)).sub(ball_at(r, world(t - 0.008))).mul(62.5)
+    let long = std.f32.min(0.045 * move_.length(), 0.42) * (0.30 + 0.70 * ease((far - 0.5) / 1.5))
+    if long > 0.004 { out = stretched(out, move_.unit(), 1.0 + long) }
+    for e in r.events {
+        let age = t - shown_at(e.w)
+        if age < -0.03 || age > 0.16 { continue }
+        let push = ball_at(r, e.w + 0.003).sub(ball_at(r, e.w)).sub(ball_at(r, e.w - 0.001).sub(ball_at(r, e.w - 0.004)))
+        let q = age / (if age < 0.0 { 0.012f32 } else { 0.040 })
+        // Flat at the hit, then one small rebound the other way.
+        let k = 1.0 - 0.26 * std.f32.exp(-q * q) + (if age > 0.0 { 0.10 * std.f32.exp(-(age - 0.085) * (age - 0.085) / 0.0011) } else { 0.0 })
+        out = stretched(out, push.unit(), k)
+    }
+    out
+}
+
+// ---- The flame behind it ----
+
+/// Half width of the flame at `g`, 0 at the ball to 1 at its end, for a widest of 1.
+priv fn flame_shape(g: f32) -> f32 { std.f32.min(0.80 + 1.6 * g, 1.0) * std.f32.pow(std.f32.max(1.0 - g, 0.0), 0.85) }
+/// Middle of a tongue at share `g` of the flame, while the shutter opens (`e` 0) or closes (1).
+priv fn tongue_at(r: Rally, k: View, ends: [f32; 4], g: f32, e: u64, off: bloodshot.V3, under: f32, wave: f32) -> bloodshot.V3 {
+    let (wa, wb) = (ends[2 * e], ends[2 * e + 1])
+    let p = ball_at(r, wb + (wa - wb) * g)
+    let run = p.distance(ball_at(r, wb))
+    let sway = wave * ui.clamp01(run / 0.10) * std.f32.sin(run * 34.0 - 21.0 * (if e == 0 { k.t0 } else { k.t1 }))
+    p.add(off.mul(flame_shape(g))).add(k.eye.sub(p).unit().mul(under * flame_shape(g) * ease((run / DRAWN - 0.7) / 2.2))).add(v(0.0, sway, 0.0))
+}
+/// One tapered tongue on the way of the ball, `[wa, wb]` when the shutter opens and when it closes, from share `from` of
+/// the flame over `long` of it. `off` moves it sideways, and `under` is the half width of the tongue it is laid upon.
+priv fn tongue(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View, ends: [f32; 4], from: f32, long: f32, wide: f32, off: bloodshot.V3, under: f32, wave: f32, tone: bloodshot.V3) {
+    let n: u64 = 44
+    for j in 0..n {
+        let u = j.to_f32() / n.to_f32()
+        let fat = wide * flame_shape(u)
+        if fat < 0.0002 { continue }
+        let half = [bloodshot.Transform3D {}, bloodshot.Transform3D {}]
+        for e in 0..2u64 {
+            let (p, q) = (tongue_at(r, k, ends, from + long * u, e, off, under, wave), tongue_at(r, k, ends, from + long * (u + 1.0 / n.to_f32()), e, off, under, wave))
+            let step = q.sub(p)
+            half[e] = bloodshot.Transform3D.align_y(p.lerp(q, 0.5), step.unit()).scaled(fat, std.f32.max(fat, 2.2 * step.length()), fat)
+        }
+        // Where the way folds at a hit, a link must not turn over within the exposure: it only slides.
+        let (m, c) = (half[0], half[1])
+        let same = m.x.unit().dot(c.x.unit()) > 0.8 && m.y.unit().dot(c.y.unit()) > 0.8 && m.z.unit().dot(c.z.unit()) > 0.8
+        s.moving_instance(fx.orb, m, if same { c } else { bloodshot.Transform3D { origin: c.origin, ..m } }, flat(tone))
+    }
+}
+/// World times of the two ends of the flame at film time `t`: a tenth of a second of its way, less if it would come
+/// near the lens, and nothing once the ball has gone past the lens.
+priv fn flame_ends(r: Rally, k: View, t: f32, least: f32) -> (f32, f32) {
+    let wb = world(t)
+    let born = if wb >= WIN_W && t >= CUT_COMET { WIN_W } else if wb >= LOOP_W && t >= CUT_SPIN && t < CUT_COUNTER { LOOP_W } else { SERVE_W }
+    let span = std.f32.min(std.f32.max(wb - world(t - 0.10), least), std.f32.max(wb - born, 0.0))
+    let ball = ball_at(r, wb)
+    let back = ball_at(r, wb - span).sub(ball)
+    let run = back.length()
+    if run < 0.002 { return (wb, wb) }
+    let to_eye = k.eye.sub(ball)
+    let near = std.f32.max(back.dot(to_eye) / (run * to_eye.length()), 0.0)
+    let most = 0.42 * to_eye.length() / std.f32.max(near, 0.05)
+    let ahead = -to_eye.dot(k.way)
+    // Coming at the lens, the flame draws in before the ball leaves the picture.
+    let last = if t >= CUT_WIDE { ui.clamp01((ahead - 0.26) / 0.50) } else { 1.0 }
+    (wb - span * std.f32.min(most / run, 1.0) * last, wb)
+}
+priv fn flame(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View, wide: f32, wave: f32, least: f32) {
+    let (a0, b0) = flame_ends(r, k, k.t0, least)
+    let (a1, b1) = flame_ends(r, k, k.t1, least)
+    if b0 - a0 < 0.0002 || b1 - a1 < 0.0002 { return }
+    let head = ball_at(r, b0)
+    let back = ball_at(r, a0).sub(head)
+    let run = back.length()
+    let big = DRAWN * ball_size(head.distance(k.eye))
+    // Short, it is thin too: it is born from a point. Seen from behind, it leaves the ball free.
+    let facing = ui.clamp01(back.dot(k.eye.sub(head)) / (run * head.distance(k.eye)))
+    let rad = big * wide * ease(run / (3.0 * big)) * (1.0 - 0.45 * ease((facing - 0.35) / 0.45))
+    let ends = [a0, b0, a1, b1]
+    let none = v(0.0, 0.0, 0.0)
+    tongue(r, fx, mut s, k, ends, 0.02, 0.98, 0.84 * rad, none, 0.0, wave, PINK)
+    tongue(r, fx, mut s, k, ends, 0.02, 0.64, 0.54 * rad, none, 0.84 * rad, wave, ROSE)
+    tongue(r, fx, mut s, k, ends, 0.02, 0.36, 0.28 * rad, none, 1.36 * rad, wave, MILK)
+    tongue(r, fx, mut s, k, ends, 0.05, 0.60, 0.17 * rad, UP.mul(1.02 * rad), 0.0, wave, ICE)
+    tongue(r, fx, mut s, k, ends, 0.09, 0.40, 0.14 * rad, UP.mul(-1.04 * rad), 0.0, wave, ICE)
+}
+
+// ---- Hits and bounces ----
+
+/// A drop whose point is at `a` and round end at `b`.
+priv fn petal(fx: Fx, mut s: bloodshot.Scene3D, a: bloodshot.V3, b: bloodshot.V3, wide: f32, tone: bloodshot.V3) {
+    let d = b.sub(a)
+    if d.length() < 0.0008 || wide < 0.0003 { return }
+    s.instance(fx.drop, bloodshot.Transform3D.align_y(a, d.unit()).scaled(wide, d.length(), wide), flat(tone))
+}
+/// A star behind the ball and petals around it, for five or six pictures. It faces the lens and leaves the ball free. On the `table` it opens
+/// upwards only.
+priv fn hit_star(fx: Fx, mut s: bloodshot.Scene3D, k: View, c: bloodshot.V3, age: f32, size: f32, seed: u32, table: bool) {
+    let u = age / 0.20
+    if u < 0.0 || u >= 1.0 { return }
+    let z = k.eye.sub(c).unit()
+    let x = UP.cross(z).unit()
+    let y = z.cross(x)
+    let turn = 0.35 * chance(seed) + 0.25 * quick(u)
+    let grow = quick(u / 0.35 + 0.30) * (1.0 - ease((u - 0.35) / 0.60))
+    for i in 0..2u64 {
+        let rad = size * [0.105f32, 0.070][i] * grow
+        if rad < 0.004 { continue }
+        let b = turn + 0.17 * i.to_f32()
+        let (sn, cs) = (std.f32.sin(b), std.f32.cos(b))
+        let pose = bloodshot.Transform3D { x: x.mul(cs).add(y.mul(sn)), y: y.mul(cs).sub(x.mul(sn)), z, origin: c.sub(z.mul(DRAWN * [2.0f32, 1.55][i])) }
+        s.instance(fx.star, pose.scaled(rad, rad, rad * 0.5), flat([PINK, MILK][i]))
+    }
+    for i in 0..10u32 {
+        let a = turn + std.f32.TAU * (i.to_f32() + 0.35 * (chance(seed + 11u32 + i) - 0.5)) / 10.0
+        if table { a = std.f32.PI * (0.06 + 0.88 * (i.to_f32() + 0.3 * chance(seed + 11u32 + i)) / 9.3) }
+        let own = size * (0.80 + 0.45 * chance(seed + 31u32 + i))
+        let way = x.mul(std.f32.cos(a)).add(y.mul(std.f32.sin(a)))
+        // The point runs after the round end and catches it.
+        let far = DRAWN * 1.5 + own * 0.150 * quick(u * 1.1)
+        let near = DRAWN * 1.4 + own * 0.150 * std.f32.pow(u, 1.25)
+        petal(fx, mut s, c.add(way.mul(near)), c.add(way.mul(far)), own * 0.0115 * std.f32.sqrt(1.0 - u), [PINK, MILK, ICE][(i % 3u32).to_u64()])
+    }
+}
+/// A ring of tube `wide` and radius `rad` about the axis `n`.
+priv fn hoop_of(fx: Fx, mut s: bloodshot.Scene3D, c: bloodshot.V3, n: bloodshot.V3, rad: f32, wide: f32, tone: bloodshot.V3) {
+    let i = std.f32.ln(std.f32.max(wide / rad / 0.006, 0.0001)) / std.f32.ln(1.16)
+    if i < -0.5 { return }
+    let pick = std.num.min((i + 0.5).to_u64(), RINGS - 1)
+    let y = bloodshot.Transform3D.align_y(c, n)
+    s.instance(fx.rings[pick], bloodshot.Transform3D { x: y.x, y: y.z, z: y.y, origin: c }.scaled(rad, rad, rad), flat(tone))
+}
+/// Round clouds that roll out over the table from a bounce, and a ring under them.
+priv fn puff(fx: Fx, mut s: bloodshot.Scene3D, k: View, p: bloodshot.V3, age: f32, size: f32, seed: u32) {
+    let u = age / 0.36
+    if u < 0.0 || u >= 1.0 { return }
+    let floor = v(p.x, p.y - DRAWN, p.z)
+    // The chase flies over it: it makes way for the lens.
+    let clear = ease((floor.distance(k.eye) - 0.13) / 0.22)
+    // It swells at once, holds together while it rolls out, and only then shrinks.
+    let body = size * clear * quick(u / 0.22 + 0.25) * (1.0 - ease((u - 0.25) / 0.75))
+    for i in 0..11u32 {
+        let a = std.f32.TAU * (i.to_f32() + 0.4 * chance(seed + i)) / 11.0
+        let far = size * (0.020 + (0.040 + 0.014 * chance(seed + 20u32 + i)) * quick(u))
+        let rad = body * (0.0125 + 0.0085 * chance(seed + 40u32 + i))
+        if rad < 0.0006 { continue }
+        let at = floor.add(v(far * std.f32.cos(a), 0.60 * rad + 0.010 * size * u, far * std.f32.sin(a)))
+        s.instance(fx.orb, bloodshot.Transform3D.at(at).scaled(rad, 0.90 * rad, rad), flat(if i % 4u32 == 1u32 { v(0.75, 1.5, 2.3) } else { MILK }))
+    }
+    let ring = ui.clamp01(age / 0.26)
+    hoop_of(fx, mut s, floor.add(v(0.0, 0.003, 0.0)), UP, size * (0.045 + 0.095 * quick(ring)), 0.0062 * size * clear * (1.0 - ring), PINK)
+}
+priv fn touches(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
+    let seed: u32 = 100u32
+    for e in r.events {
+        seed += 97u32
+        let age = k.t0 - shown_at(e.w)
+        if age < 0.0 || age > 0.6 { continue }
+        let far = ease((e.p.distance(k.eye) - 1.2) / 2.8)
+        if e.by == 0u8 {
+            if e.w > WIN_W { continue } // The winner has its own.
+            puff(fx, mut s, k, e.p, age, 1.0 + 1.1 * far, seed)
+        } else {
+            // The winner is struck in front of his face: its star opens on the way of the ball.
+            let out = if e.w > WIN_W - 0.01 { 0.10f32 } else { 0.0 }
+            hit_star(fx, mut s, k, e.p.add(ball_at(r, e.w + 0.003).sub(e.p).unit().mul(out)), age, (match e.stroke { .Loop => 0.85, .Counter => if e.w > WIN_W - 0.01 { 0.60 } else { 0.95 }, .Serve => 0.70, _ => 0.66 }) * (1.0 + 0.7 * far), seed, false)
+        }
+    }
+}
+
+// ---- The topspin ----
+
+/// How far the ball has rolled forward since the contact, in radians.
+priv fn rolled(age: f32) -> f32 { std.f32.TAU * ROLLS * age }
+/// The ball in slow motion: its print faces the public and rolls with the light, over the top and down in front.
+priv fn rolling(p: bloodshot.V3, age: f32) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { origin: p, ..bloodshot.Transform3D {}.yaw(1.32).rotated_about(v(0.0, 0.10, -0.995).unit(), rolled(age)) }
+}
+/// Fat crescents that hug the ball and run over the top towards the front, round end first. `power` is their thickness.
+priv fn swirl(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View, since: f32, power: f32) {
+    if power < 0.02 || world(k.t0) <= since { return }
+    for i in 0..4u64 {
+        let pose = [bloodshot.Transform3D {}, bloodshot.Transform3D {}]
+        for e in 0..2u64 {
+            let w = world(if e == 0 { k.t0 } else { k.t1 })
+            let c = ball_at(r, w)
+            // With the print in the slow close-up; elsewhere at a pace the eye can follow, two turns a second.
+            let roll = if k.t0 >= CUT_COMET { rolled(w - since) } else { 13.0 * ((if e == 0 { k.t0 } else { k.t1 }) - shown_at(since)) }
+            // They half turn to the lens, so that they pass around the ball and never over it.
+            let n = v(0.0, 0.0, 1.0).lerp(k.eye.sub(c).unit(), 0.80).unit()
+            let f = UP.cross(n).unit()
+            let u = n.cross(f)
+            let h = roll * [1.0f32, 1.0, 0.72, 0.72][i] + [0.3f32, 3.44, 1.5, 4.64][i]
+            let rad = DRAWN * (0.80 + ([1.42f32, 1.42, 1.86, 1.86][i] - 0.80) * power) // They come out of the ball and go back into it.
+            let (sn, cs) = (std.f32.sin(h), std.f32.cos(h))
+            let flat_ = bloodshot.Transform3D { x: f.mul(cs).sub(u.mul(sn)), y: f.mul(sn).add(u.mul(cs)), z: n, origin: c }
+            pose[e] = flat_.scaled(rad, rad, rad)
+        }
+        s.moving_instance_trs(fx.moon, pose[0], pose[1], flat([PINK, ICE, MILK, ROSE][i]))
+    }
 }
 /// Two hard rims that travel with the ball: ice blue from behind, club magenta from below.
 priv fn comet_light(card: bloodshot.MeshId, mut s: bloodshot.Scene3D, p: bloodshot.V3) {
     s.project(card, bloodshot.Spot3D { center: p.add(v(0.7, 0.75, -0.9)), aim: p, width: 0.25, height: 0.25, inner_deg: 5.0, outer_deg: 11.0, scatter: 0.0 }.irradiance_at_aim(v(0.40, 0.85, 1.9).mul(16.0)))
     s.project(card, bloodshot.Spot3D { center: p.add(v(-0.9, -0.55, 0.15)), aim: p, width: 0.25, height: 0.25, inner_deg: 5.0, outer_deg: 11.0, scatter: 0.0 }.irradiance_at_aim(v(1.9, 0.06, 0.95).mul(12.0)))
 }
-
-/// A hoop of light about the axis `n`.
-priv fn hoop_of(bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, c: bloodshot.V3, n: bloodshot.V3, rad: f32, wide: f32, tone: bloodshot.V3) {
-    let e = n.cross(if std.f32.abs(n.y) > 0.9 { v(1.0, 0.0, 0.0) } else { UP }).unit()
-    let f = n.cross(e)
-    for i in 0..56u64 {
-        let a = std.f32.TAU * i.to_f32() / 56.0
-        let b = std.f32.TAU * (i.to_f32() + 1.12) / 56.0
-        streak(bead, mut s, c.add(e.mul(rad * std.f32.cos(a))).add(f.mul(rad * std.f32.sin(a))), c.add(e.mul(rad * std.f32.cos(b))).add(f.mul(rad * std.f32.sin(b))), wide, tone)
+/// Behind the slow ball a sky of speed opens like a shutter, and its bands run back.
+priv fn speed_sky(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
+    let u = (k.t0 - CUT_COMET) / (CUT_WIDE - CUT_COMET)
+    let open = quick((k.t0 - CUT_COMET + 0.075) / 0.24)
+    let ball = ball_at(r, world(k.t0))
+    let mid = ball.add(v(-0.90, 0.02, -1.50)).add(v(-1.3 * u, 0.0, 0.0))
+    let pose = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 1.0, 0.0), z: v(0.0, 0.0, 1.0), origin: mid }
+    s.instance(fx.card, pose.scaled(5.0, 3.4 * open, 1.0), bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), roughness: 1.0, base_ior: 1.0, emission: v(1.0, 1.0, 1.0), emissive_map: fx.sky })
+}
+/// Drops that the flame throws back, in turn.
+priv fn embers(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
+    let ball = ball_at(r, world(k.t0))
+    for i in 0u32..11u32 {
+        let life = 0.42 + 0.25 * chance(700u32 + i)
+        let clock = (k.t0 + 5.0 * chance(720u32 + i)) / life
+        let u = clock - std.f32.floor(clock)
+        let key = 760u32 + i * 13u32 + std.f32.floor(clock).to_u32() * 7u32
+        let side = chance(key) * 2.0 - 1.0
+        let run = 0.05 + 0.26 * u
+        let at = ball.add(v(-run, DRAWN * (1.5 * side + 1.1 * u * side), DRAWN * 1.6 * (chance(key + 1u32) - 0.35)))
+        let rad = (0.0026 + 0.0030 * chance(key + 2u32)) * std.f32.sin(std.f32.PI * u)
+        petal(fx, mut s, at.sub(v(7.0 * rad, 0.0, 0.0)), at, rad, [PINK, MILK, ICE][(i % 3u32).to_u64()])
     }
 }
-/// The winner takes off: a shock at the touch, then hoops that open each time the ball breaks through one.
-priv fn boost(r: Rally, bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, w: f32) {
-    for i in 0..5u64 {
-        let born = WIN_W + [0.0006f32, 0.0028, 0.0110, 0.0270, 0.0560][i]
-        let old = w - born
-        let span = [0.013f32, 0.016, 0.014, 0.012, 0.016][i]
-        if old <= 0.0 || old >= span { continue }
-        let u = old / span
-        let open = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+/// Hoops that open each time the winner breaks through one.
+priv fn boost(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, w: f32) {
+    for i in 0..4u64 {
+        let born = WIN_W + [0.0010f32, 0.0085, 0.0200, 0.0310][i]
+        let u = (w - born) / 0.0150
+        if u <= 0.0 || u >= 1.0 { continue }
         let c = ball_at(r, born)
         let n = ball_at(r, born + 0.002).sub(c).unit()
-        let tone = (if i % 2 == 0 { v(4.8, 0.12, 2.1) } else { v(0.40, 1.9, 5.4) }).mul(1.3 - u)
-        let rad = 0.032 + [0.20f32, 0.15, 0.10, 0.065, 0.20][i] * open
-        hoop_of(bead, mut s, c, n, rad, 0.0024 * (1.0 - u), tone)
-        hoop_of(bead, mut s, c.sub(n.mul(0.012)), n, rad * 0.80, 0.0013 * (1.0 - u), v(3.4, 3.6, 4.2).mul(0.8 * (1.2 - u)))
+        let rad = 0.058 + 0.19 * quick(u)
+        let wide = 0.0100 * (1.0 - u) * ui.clamp01(u / 0.03)
+        hoop_of(fx, mut s, c, n, rad, wide, if i % 2 == 0 { PINK } else { ICE })
+        hoop_of(fx, mut s, c.sub(n.mul(0.014)), n, rad * 0.78, 0.55 * wide, MILK)
     }
 }
+
+// ---- The winner lands ----
+
 /// First touch of the winner on the table: the world time and the place.
 priv fn landing(r: Rally) -> (f32, bloodshot.V3) {
     for e in r.events { if e.by == 0u8 && e.w > WIN_W { return (e.w, e.p) } }
     (99.0, v(0.0, 0.0, 0.0))
 }
-/// The wide shot: a tail of light on the ball, up to where the exposure leaves it at `w1`, waves that run over the table from the bounce, and the ball thrown on.
-priv fn relaunch(r: Rally, bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, w: f32, w1: f32) {
+/// The point: a big star on the table, waves, a crown of drops, and hoops on the new way of the ball.
+priv fn point_star(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
     let (hit, where_) = landing(r)
-    let after = w - hit
-    let fire = if after < 0.0 { 1.0 } else { 1.9 }
-    let long = if after < 0.0 { 0.055 } else { 0.085 }
-    // The tail: hairs of light that leave the ball and close behind it. They overlap, so each is one smooth line, and
-    // they stay thin where the ball passes the lens: a wide one reads as a flat ribbon.
-    for k in 0..15u64 {
-        let turn = 2.399963 * k.to_f32()
-        let off = R * 0.86 * std.f32.sqrt((k.to_f32() + 0.5) / 15.0)
-        let own = long * (0.45 + 0.55 * chance(4000u32 + k.to_u32()))
-        let tone = [v(3.4, 3.6, 4.2), v(4.8, 0.12, 2.1), v(0.40, 1.9, 5.4)][k % 3].mul(0.60 * fire)
-        for j in 0..44u64 {
-            let u = j.to_f32() / 44.0
-            let g = 0.0004 + own * u
-            let h = 0.0004 + own * (u + 1.9 / 44.0)
-            if w1 - h < WIN_W { break }
-            // The topspin winds the hairs round the way of the ball, and they draw together at the end.
-            let a = turn + 26.0 * g
-            let b = turn + 26.0 * h
-            let ra = off * (1.0 - 0.75 * u)
-            let p = ball_at(r, w1 - g).add(v(0.0, ra * std.f32.cos(a), ra * std.f32.sin(a)))
-            let q = ball_at(r, w1 - h).add(v(0.0, ra * std.f32.cos(b), ra * std.f32.sin(b)))
-            streak(bead, mut s, p, q, 0.0021 * (1.0 - 0.8 * u), tone.mul((1.0 - u) * (1.0 - u)))
-        }
-    }
-    if after <= 0.0 || after > 0.45 { return }
-    let floor = v(where_.x, where_.y - R + 0.006, where_.z)
-    for i in 0..2u64 {
-        let old = after - 0.045 * i.to_f32()
-        let u = old / [0.24f32, 0.28, 0.32][i]
+    let age = k.t0 - shown_at(hit)
+    if age <= 0.0 || age > 0.9 { return }
+    hit_star(fx, mut s, k, where_.add(v(-0.10, 0.05, 0.0)), age * 0.80, 2.5, 41u32, true)
+    puff(fx, mut s, k, where_, age * 0.75, 2.6, 57u32)
+    let floor = v(where_.x, where_.y - DRAWN + 0.012, where_.z)
+    for i in 0..3u64 {
+        let u = (age - 0.050 * i.to_f32()) / 0.34
         if u <= 0.0 || u >= 1.0 { continue }
-        let open = 1.0 - (1.0 - u) * (1.0 - u)
-        let tone = [v(3.4, 3.6, 4.2), v(4.8, 0.12, 2.1), v(0.40, 1.9, 5.4)][i].mul(1.6 - u)
-        hoop_of(bead, mut s, floor.add(v(0.0, 0.03 * i.to_f32() * open, 0.0)), UP, 0.06 + [0.80f32, 0.60, 0.42][i] * open, 0.018 * (1.0 - u), tone)
+        hoop_of(fx, mut s, floor, UP, 0.06 + [0.62f32, 0.48, 0.34][i] * quick(u), 0.017 * (1.0 - u) * ui.clamp01(u / 0.08), [PINK, MILK, ICE][i])
     }
-    // Hoops on its new way: it breaks through them, faster and faster.
-    for i in 0..2u64 {
-        let born = [0.040f32, 0.095][i]
-        let u = (after - born) / 0.24
-        if u <= 0.0 || u >= 1.0 { continue }
-        let open = 1.0 - (1.0 - u) * (1.0 - u)
-        let c = ball_at(r, hit + born)
-        let n = ball_at(r, hit + born + 0.002).sub(c).unit()
-        hoop_of(bead, mut s, c, n, 0.05 + (0.24 - 0.04 * i.to_f32()) * open, 0.010 * (1.0 - u), [v(4.8, 0.12, 2.1), v(0.40, 1.9, 5.4)][i].mul(1.5 - u))
+    for i in 0u32..16u32 {
+        let life = 0.36 + 0.22 * chance(3100u32 + i)
+        let u = age / life
+        if u >= 1.0 { continue }
+        let a = std.f32.TAU * (i.to_f32() + 0.6 * chance(3000u32 + i)) / 16.0
+        let go = v(0.95 * std.f32.cos(a), 1.35 + 1.0 * chance(3200u32 + i), 0.95 * std.f32.sin(a))
+        let at = floor.add(go.mul(age)).add(v(0.0, -2.6 * age * age, 0.0))
+        let dir = go.add(v(0.0, -5.2 * age, 0.0)).unit()
+        let rad = 0.0125 * std.f32.sin(std.f32.PI * std.f32.pow(u, 0.5))
+        petal(fx, mut s, at.sub(dir.mul(5.0 * rad)), at, rad, [PINK, MILK, ICE][(i % 3u32).to_u64()])
     }
-    // A crown of sparks, thrown on the way of the ball.
-    let way = ball_at(r, hit + 0.004).sub(ball_at(r, hit + 0.001)).mul(333.0)
-    for i in 0u32..90u32 {
-        let q = [chance(3000u32 + i * 4u32), chance(3001u32 + i * 4u32), chance(3002u32 + i * 4u32), chance(3003u32 + i * 4u32)]
-        let life = 1.0 - after / (0.10 + 0.26 * q[3])
-        if life <= 0.0 { continue }
-        let a = std.f32.TAU * q[0]
-        let u = way.mul(0.10 + 0.45 * q[1] * q[1]).add(v(2.2 * std.f32.cos(a) * q[2], 1.2 + 3.4 * q[1], 2.2 * std.f32.sin(a) * q[2]))
-        let p = floor.add(u.mul(after)).add(v(0.0, -4.9 * after * after, 0.0))
-        if p.y < floor.y { continue }
-        streak(bead, mut s, p, p.sub(u.mul(std.f32.min(0.010, after))), 0.0042 * life, (if i % 3u32 == 0u32 { v(0.40, 1.9, 5.4) } else if i % 3u32 == 1u32 { v(4.8, 0.12, 2.1) } else { v(3.4, 3.6, 4.2) }).mul(1.2 * life))
+}
+
+/// The ball of the match: placed, stretched and squashed. When it turns too far within the exposure its print stands still.
+priv fn show_ball(r: Rally, p: bloodshot.balle_de_match.props.Props, spin: bloodshot.balle_de_match.props.Spin, mut s: bloodshot.Scene3D, k: View) {
+    let (w0, w1) = (world(k.t0), world(k.t1))
+    let (c0, c1) = (ball_at(r, w0), ball_at(r, w1))
+    let slow = k.t0 >= CUT_COMET && k.t0 < CUT_WIDE
+    let a = if slow { rolling(c0, w0 - WIN_W) } else { bloodshot.balle_de_match.props.ball_pose(spin, w0, c0) }
+    let b = if slow { rolling(c1, w1 - WIN_W) } else if spin.angle(w1) - spin.angle(w0) > 0.4 { bloodshot.Transform3D { origin: c1, ..a } } else { bloodshot.balle_de_match.props.ball_pose(spin, w1, c1) }
+    bloodshot.balle_de_match.props.ball_bent(p, mut s, bent_ball(r, a, k.t0, k.eye), bent_ball(r, b, k.t1, k.eye))
+}
+/// All the effects of the match at film time `k.t0`, and the lights that travel with the slow ball.
+priv fn effects(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
+    let t = k.t0
+    let w = world(t)
+    if t >= CUT_JOY || w <= SERVE_W { return }
+    let slow = t >= CUT_COMET && t < CUT_WIDE
+    let beside = t >= CUT_SPIN && t < CUT_COUNTER
+    touches(r, fx, mut s, k)
+    if slow {
+        speed_sky(r, fx, mut s, k)
+        flame(r, fx, mut s, k, 1.05, 0.30 * DRAWN, 0.024)
+        swirl(r, fx, mut s, k, WIN_W, 1.0)
+        embers(r, fx, mut s, k)
+        boost(r, fx, mut s, w)
+        comet_light(fx.card, mut s, ball_at(r, w))
+        return
     }
+    // From far the ball is small: the flame is fatter, and longer where the clock is slow, so that the eye finds it.
+    let wide = t >= CUT_WIDE
+    flame(r, fx, mut s, k, if wide || (t >= CUT_ROOF && t < CUT_WINNER) { 1.45 } else { 1.0 }, if beside { 0.22 * DRAWN } else { 0.0 }, if beside { 0.014 } else if wide { 0.034 } else { 0.0 })
+    if beside { swirl(r, fx, mut s, k, LOOP_W, 1.0 - ease((t - 5.95) / 0.3)) }
+    if wide { point_star(r, fx, mut s, k) }
 }

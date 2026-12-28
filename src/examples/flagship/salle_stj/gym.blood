@@ -52,6 +52,7 @@ pub struct Hall {
     priv sheen: bloodshot.Map3D
     priv prints: Vec<bloodshot.Map3D>
     priv digits: bloodshot.Map3D
+    priv blank: bloodshot.Map3D
 }
 
 // The arch: a leaning leg, a sharp knee and a long shallow rafter. x is the distance from the hall axis, y the height.
@@ -668,9 +669,9 @@ pub fn hall(mut g: bloodshot.Geometry3D) -> Hall needs { std.sys.Fs, std.tasks.T
     }
     let digits = g.encoded_image(picture("score")?.view_of())?.clamp()
     let size: u32 = 2048
-    let glulam = planks(mut g, Planks { size, rows: 44u32, seed: 3u32, base: bloodshot.V3.srgb(204u8, 158u8, 104u8), tone: 0.13, grain: 0.42, knots: 0.35, gap: 0.0011 }, 1.2)?
-    let boards = planks(mut g, Planks { size, rows: 18u32, seed: 8u32, base: bloodshot.V3.srgb(206u8, 164u8, 104u8), tone: 0.16, grain: 0.46, knots: 0.55, gap: 0.0055 }, 3.0)?
-    let painted = planks(mut g, Planks { size, rows: 15u32, seed: 12u32, base: bloodshot.V3.srgb(70u8, 84u8, 64u8), tone: 0.10, grain: 0.22, knots: 0.0, gap: 0.0070 }, 3.5)?
+    let glulam = planks(mut g, Planks { size, rows: 12u32, seed: 3u32, base: bloodshot.V3.srgb(232u8, 158u8, 84u8), tone: 0.07, grain: 0.07, knots: 0.0, gap: 0.0035 }, 1.0)?
+    let boards = planks(mut g, Planks { size, rows: 8u32, seed: 8u32, base: bloodshot.V3.srgb(240u8, 184u8, 104u8), tone: 0.09, grain: 0.07, knots: 0.0, gap: 0.0100 }, 2.4)?
+    let painted = planks(mut g, Planks { size, rows: 8u32, seed: 12u32, base: bloodshot.V3.srgb(48u8, 128u8, 92u8), tone: 0.06, grain: 0.05, knots: 0.0, gap: 0.0100 }, 2.4)?
     let vinyl = bloodshot.Color2D.bake_par(size, size, VinylColor { k: Vinyl { size } }).upload_srgb(mut g)?
     let sheen = bloodshot.Field2D.bake_par(size, size, VinylRough { k: Vinyl { size } }).upload_linear(mut g)?
     let lacquer = bloodshot.Field2D.bake_par(1024u32, 1024u32, Lacquer { size: 1024u32 }).upload_linear(mut g)?
@@ -694,7 +695,7 @@ pub fn hall(mut g: bloodshot.Geometry3D) -> Hall needs { std.sys.Fs, std.tasks.T
         frames: g.add(window_frames()), sheets: g.add(sheets()), lamps: g.add(lamp_shells()), white: g.add(f.white), red: g.add(f.red), desk: g.add(f.desk), dark: g.add(f.dark), notes: g.add(f.notes), glazing: g.add(glazing()), club: club_kit(mut g)
         steel: g.add(move bolts), cloth: g.add(cloth()), poles: g.add(poles())
         score: g.add(bloodshot.Mesh3D.panel()), board: g.add(move board)
-        table: table_kit(mut g, lacquer), arena: show_kit(mut g)?, glulam, boards, painted, vinyl, sheen, prints: move prints, digits
+        table: table_kit(mut g, lacquer), arena: show_kit(mut g)?, glulam, boards, painted, vinyl, sheen, prints: move prints, digits, blank: blank(mut g)
     }
 }
 
@@ -703,6 +704,13 @@ priv fn wood(k: Skin, roughness: f32) -> bloodshot.Material3D {
         albedo: v(1.0, 1.0, 1.0), albedo_map: k.color, normal_map: k.bump, normal_strength: 0.8, specular_aa: 1.0
         roughness, ..bloodshot.Material3D {}
     }
+}
+
+/// A white picture.
+priv fn blank(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D {
+    let px: Vec<u8> = []
+    for _ in 0..64 { px.push(255u8) }
+    try { g.image(4u32, 4u32, px.view_of())? } catch { _ => bloodshot.Map3D {} }
 }
 
 /// How much of each light is on: 1 is the everyday hall, 0 leaves the light out of the scene.
@@ -735,29 +743,44 @@ pub fn place(h: Hall, mut s: bloodshot.Scene3D) {
     place_lights(h, mut s, mood)
 }
 
+/// The colour that hangs in the hall: each surface gives a little of it back in its own tone, so that nothing falls to black and
+/// nothing boils. Amber under the sodium lamps, blue in the blackout, violet on the match night.
+priv fn ambience(m: Mood) -> bloodshot.V3 {
+    let lit: f32 = 0.0
+    for b in m.bays { lit += b / 7.0 }
+    let night = v(0.012, 0.020, 0.058).mul(std.f32.min(m.dusk, 1.0))
+    if m.stands { return night.mul(0.5).add(v(0.060, 0.026, 0.110).mul(m.glow)) }
+    night.add(v(0.17, 0.070, 0.020).mul(m.hps * lit))
+}
+/// Plain paint that gives back its share of the ambience. Only a surface with an emissive picture still takes the light of the lamps, hence the white one.
+priv fn steeped(m: bloodshot.Material3D, air: bloodshot.V3, blank: bloodshot.Map3D) -> bloodshot.Material3D {
+    bloodshot.Material3D { emission: v(m.albedo.x * air.x, m.albedo.y * air.y, m.albedo.z * air.z), emissive_map: blank, ..m.clone() }
+}
+
 /// Geometry and materials only. `mood` sets what the window sheets and the table give off.
 pub fn place_set(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
     let still = bloodshot.Transform3D {}
+    let air = ambience(mood)
     s.instance(h.floor, still, bloodshot.Material3D {
         albedo: v(1.0, 1.0, 1.0), albedo_map: h.vinyl, roughness: 1.0, roughness_map: h.sheen
-        weather: bloodshot.Weathering { mottle: 0.35, scale: 0.35, ..bloodshot.Weathering {} }, ..bloodshot.Material3D {}
+        emission: air, emissive_map: h.vinyl, ..bloodshot.Material3D {}
     })
-    let inks = [paint(214u8, 212u8, 200u8, 0.34), paint(206u8, 168u8, 40u8, 0.34), paint(150u8, 34u8, 30u8, 0.34), paint(30u8, 32u8, 30u8, 0.34), paint(34u8, 70u8, 140u8, 0.34)]
-    for i in 0..5 { s.instance(h.marks[i], bloodshot.Transform3D.at(v(-0.13, 0.0, 0.0)), inks[i]) }
+    let inks = [paint(250u8, 246u8, 236u8, 0.4), paint(255u8, 200u8, 36u8, 0.4), paint(226u8, 44u8, 48u8, 0.4), paint(44u8, 38u8, 58u8, 0.4), paint(36u8, 104u8, 226u8, 0.4)]
+    for i in 0..5 { s.instance(h.marks[i], bloodshot.Transform3D.at(v(-0.13, 0.0, 0.0)), steeped(inks[i], air, h.blank)) }
     // The photo is more golden than the bare wood.
     let gold = if mood.club { v(1.0, 0.86, 0.68) } else { v(1.0, 1.0, 1.0) }
-    s.instance(h.timber, still, bloodshot.Material3D { clearcoat: 0.35, coat_roughness: 0.38, albedo: gold, ..wood(h.glulam, 0.55) })
-    s.instance(h.pale, still, bloodshot.Material3D { albedo: gold, ..wood(h.boards, 0.58) })
-    s.instance(h.green, still, wood(h.painted, 0.46))
-    s.instance(h.roof, still, paint(196u8, 198u8, 192u8, 0.48))
-    s.instance(h.frames, still, paint(168u8, 172u8, 174u8, 0.45))
+    s.instance(h.timber, still, bloodshot.Material3D { clearcoat: 0.35, coat_roughness: 0.38, albedo: gold, emission: air, emissive_map: h.glulam.color, ..wood(h.glulam, 0.55) })
+    s.instance(h.pale, still, bloodshot.Material3D { albedo: gold, emission: air, emissive_map: h.boards.color, ..wood(h.boards, 0.58) })
+    s.instance(h.green, still, bloodshot.Material3D { emission: air, emissive_map: h.painted.color, ..wood(h.painted, 0.46) })
+    s.instance(h.roof, still, steeped(paint(206u8, 208u8, 222u8, 0.5), air, h.blank))
+    s.instance(h.frames, still, steeped(paint(196u8, 200u8, 216u8, 0.45), air, h.blank))
     s.instance(h.sheets, still, bloodshot.Material3D { emission: v(0.40, 0.48, 0.60).mul(std.f32.max(mood.day, 0.0)).add(v(0.034, 0.074, 0.175).mul(mood.dusk)), ..paint(200u8, 206u8, 210u8, 0.5) })
     s.instance(h.lamps, still, paint(44u8, 44u8, 46u8, 0.45))
-    s.instance(h.white, still, paint(222u8, 220u8, 212u8, 0.42))
-    s.instance(h.red, still, paint(176u8, 28u8, 24u8, 0.40))
-    s.instance(h.steel, still, paint(150u8, 154u8, 158u8, 0.36))
+    s.instance(h.white, still, steeped(paint(246u8, 244u8, 240u8, 0.42), air, h.blank))
+    s.instance(h.red, still, steeped(paint(236u8, 56u8, 44u8, 0.40), air, h.blank))
+    s.instance(h.steel, still, steeped(paint(168u8, 174u8, 190u8, 0.4), air, h.blank))
 
-    s.instance(h.dark, still, paint(26u8, 27u8, 32u8, 0.5))
+    s.instance(h.dark, still, steeped(paint(48u8, 46u8, 66u8, 0.5), air, h.blank))
     s.instance(h.notes, still, paint(226u8, 206u8, 206u8, 0.6))
     // What shows through the glazed entrance: a bright forecourt.
     s.instance(h.glazing, still, bloodshot.Material3D { emission: v(0.80, 0.98, 1.08).mul(std.f32.max(mood.day, 0.0)), clearcoat: 1.0, coat_roughness: 0.04, ..paint(70u8, 80u8, 88u8, 0.3) })
@@ -775,8 +798,8 @@ pub fn place_set(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
     for f in fences() {
         let m = bloodshot.Transform3D.at(v(f.x, FLOOR, f.z)).yaw(f.turn * 0.5 * std.f32.PI)
         let fabric = if f.kind < 3 {
-            bloodshot.Material3D { albedo: v(0.92, 0.92, 0.92), albedo_map: h.prints[f.kind], roughness: 0.62, ..bloodshot.Material3D {} }
-        } else { paint(22u8, 26u8, 52u8, 0.62) }
+            bloodshot.Material3D { albedo: v(0.92, 0.92, 0.92), albedo_map: h.prints[f.kind], emission: air.mul(1.6), emissive_map: h.prints[f.kind], roughness: 0.62, ..bloodshot.Material3D {} }
+        } else { steeped(paint(44u8, 38u8, 118u8, 0.62), air.mul(1.6), h.blank) }
         s.instance(h.cloth, m, fabric)
         s.instance(h.poles, m, paint(60u8, 62u8, 66u8, 0.4))
     }
@@ -800,7 +823,7 @@ pub fn place_lights(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
         s.softbox(h.card, at(0.0, mid, e * (SIDE + 0.02)), v(-e * 2.0 * WINDOWS, 0.0, 0.0), v(0.0, HEAD - SILL, 0.0), v(0.10, 0.24, 0.62).mul(0.55 * mood.dusk))
     } }
     // Sodium lamps by the knees.
-    let amber = if mood.club { v(1.0, 0.52, 0.05) } else { v(1.06, 0.53, 0.15) }
+    let amber = if mood.club { v(1.0, 0.56, 0.14) } else { v(1.06, 0.53, 0.15) }
     for i in 0..ARCHES {
         let on = mood.hps * mood.bays[i]
         if on <= 0.0 { continue }

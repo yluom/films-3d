@@ -12,25 +12,24 @@ priv const EVENT: str = "WTT Champions Saint Jory"
 
 priv const FIRST_IN: f32 = 0.30
 priv const FIRST_OUT: f32 = 2.10
-priv const EXIT_S: f32 = 0.34
+priv const EXIT_S: f32 = 0.24
 /// The winner has landed; the board comes back, then the point is counted.
 pub const BACK_IN: f32 = 9.65
 pub const COUNTED: f32 = 9.95
 priv const BACK_OUT: f32 = 11.40
 pub const LOGO_IN: f32 = 11.741 // The celebration comes first; 1.241 s is three beats of the theme.
 
-priv const MAGENTA: ui.Color = ui.Color.srgb(212u8, 20u8, 121u8, 1.0)
+priv const MAGENTA: ui.Color = ui.Color.srgb(230u8, 10u8, 126u8, 1.0)
 priv const WHITE: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-priv const NIGHT: ui.Color = ui.Color.srgb(10u8, 10u8, 10u8, 0.90)
 
 /// Measured once with the film: the widths of every line in the face that will draw it.
 @derive(Copy)
-pub struct Titles { pub club_face: bool, heavy: u8, plain: u8, home: f32, away: f32, games: f32, ten: f32, eleven: f32, nine: f32, call: f32, event: f32 }
+pub struct Titles { pub club_face: bool, heavy: u8, plain: u8, home: f32, away: f32, games: f32, ten: f32, eleven: f32, nine: f32, call: f32, event: f32, shout: [f32; 7] }
 
-priv const NAME_PT: f32 = 14.0
-priv const GAMES_PT: f32 = 15.0
-priv const SCORE_PT: f32 = 18.0
-priv const CALL_PT: f32 = 16.0
+priv const NAME_PT: f32 = 17.0
+priv const GAMES_PT: f32 = 18.0
+priv const SCORE_PT: f32 = 25.0
+priv const CALL_PT: f32 = 23.0
 
 pub fn title_images() -> Vec<bloodshot.ImageSpec> {
     [
@@ -52,16 +51,19 @@ pub fn make_titles() -> Titles needs { bloodshot.TextHost } {
     let ok = bloodshot.register_font_file("$FONT#Montserrat-ExtraBold", HEAVY) && bloodshot.register_font_file("$FONT#Montserrat-SemiBold", PLAIN)
     let heavy = if ok { HEAVY } else { ui.FACE_BOLD }
     let plain = if ok { PLAIN } else { ui.FACE_SEMIBOLD }
+    let shout = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..7 { shout[i] = bloodshot.exact_advance(SHOUT[i], SHOUT_PT, heavy) }
     Titles {
         club_face: ok, heavy, plain
         home: bloodshot.exact_advance("TT SAINT JORY", NAME_PT, heavy), away: bloodshot.exact_advance("VISITEURS", NAME_PT, heavy)
         games: bloodshot.exact_advance("2", GAMES_PT, heavy), ten: bloodshot.exact_advance("10", SCORE_PT, heavy)
         eleven: bloodshot.exact_advance("11", SCORE_PT, heavy), nine: bloodshot.exact_advance("9", SCORE_PT, heavy)
-        call: bloodshot.exact_advance("Balle de match", CALL_PT, heavy), event: bloodshot.exact_advance(EVENT, CALL_PT, plain)
+        call: bloodshot.exact_advance("Balle de match", CALL_PT, heavy), event: bloodshot.exact_advance(EVENT, CALL_PT, plain), shout
     }
 }
 
 priv fn out(t: f32, from: f32, span: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01((t - from) / span)) }
+
 priv fn away(t: f32, from: f32, span: f32) -> f32 { let u = ui.clamp01((t - from) / span); u * u * (3.0 - 2.0 * u) }
 
 /// One line of text whose capitals are centred on `mid`.
@@ -69,68 +71,142 @@ priv fn line(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, 
     stage.type_line(mut v0, key, text, x, mid - 0.61 * pt, bloodshot.TypeStyle.new(pt, face, color))
 }
 
-priv const X: f32 = 26.0
-priv const HIGH: f32 = 74.0 // Before the serve: above the racket and the ball.
-priv const LOW: f32 = 788.0 // After the point: clear of the screen.
-priv const ROW: f32 = 30.0 // One line of the board per side.
-priv const PAD: f32 = 12.0
-priv const GAMES_W: f32 = 34.0
-priv const POINTS_W: f32 = 46.0
+priv const X: f32 = 30.0
+priv const HIGH: f32 = 84.0 // Before the serve: above the racket and the ball.
+priv const LOW: f32 = 742.0 // After the point: under our player, above the captions of a phone.
+priv const ROW: f32 = 39.0 // One line of the board per side.
+priv const PAD: f32 = 13.0
+priv const GAMES_W: f32 = 32.0
+priv const POINTS_W: f32 = 54.0
+priv const INK: ui.Color = ui.Color.srgb(22u8, 12u8, 44u8, 1.0)
+priv const DEEP: ui.Color = ui.Color.srgb(120u8, 6u8, 78u8, 1.0)
+priv const SKY: ui.Color = ui.Color.srgb(120u8, 208u8, 250u8, 1.0)
 
-/// The board: one row per side, games won, then the points of the deciding game on the club colour.
+/// A jelly spring from 0 to 1: it goes a fifth too far, comes back, and settles in half a second.
+priv fn jelly(t: f32) -> f32 { if t <= 0.0 { 0.0 } else { 1.0 - std.f32.exp(-10.5 * t) * std.f32.cos(20.0 * t) } }
+/// It winds up a little, then shrinks to nothing.
+priv fn leave(t: f32) -> f32 { let u = ui.clamp01(t / EXIT_S); 1.0 + 0.35 * u - 1.35 * u * u * u }
+/// The layer of a thing that pops in at `from` and leaves at `to`, `deg` askew, about the point (`x`, `y`).
+priv fn popping(t: f32, from: f32, to: f32, deg: f32, x: f32, y: f32) -> bloodshot.gpu.LayerTransform {
+    let off = leave(t - to)
+    bloodshot.gpu.LayerTransform {
+        sx: std.f32.max(jelly(t - from) * off, 0.001), sy: std.f32.max(jelly(t - from - 0.035) * off, 0.001)
+        rotate_deg: deg * (1.0 + 2.2 * (1.0 - jelly(t - from - 0.02))), anchor_x: x, anchor_y: y
+    }
+}
+/// A fat sticker: a hard shadow, a white rim, and its colour.
+priv fn sticker(mut v0: ui.View<bloodshot.PreviewMsg>, key: str, r: ui.Rect, radius: f32, rim: f32, fill: ui.Color, shade: ui.Color) {
+    let _ = bloodshot.draw_panel_spec(mut v0, "$key.shade", ui.Rect.new(r.x - rim + 3.0, r.y - rim + 6.0, r.w + 2.0 * rim, r.h + 2.0 * rim), bloodshot.PanelSpec { radius: radius + rim, fill: shade })
+    let _ = bloodshot.draw_panel_spec(mut v0, "$key.rim", ui.Rect.new(r.x - rim, r.y - rim, r.w + 2.0 * rim, r.h + 2.0 * rim), bloodshot.PanelSpec { radius: radius + rim, fill: WHITE })
+    let _ = bloodshot.draw_panel_spec(mut v0, "$key.fill", r, bloodshot.PanelSpec { radius, fill })
+}
+/// A comic star of `n` tips about (`x`, `y`).
+priv fn burst(mut stage: bloodshot.Stage, x: f32, y: f32, wide: f32, turn: f32, n: u64, color: ui.Color) {
+    for i in 0..2 * n {
+        let a = std.f32.PI * i.to_f32() / n.to_f32() + turn
+        let b = std.f32.PI * (i + 1).to_f32() / n.to_f32() + turn
+        let (ra, rb) = if i % 2 == 0 { (wide, 0.62 * wide) } else { (0.62 * wide, wide) }
+        stage.fill_polygon([ui.canvas.Pt { x, y }, ui.canvas.Pt { x: x + ra * std.f32.cos(a), y: y + ra * std.f32.sin(a) }, ui.canvas.Pt { x: x + rb * std.f32.cos(b), y: y + rb * std.f32.sin(b) }], color, 1.0)
+    }
+}
+
+/// The board: one row per side, games won, then the points of the deciding game in fat cells.
 priv fn board(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32, from: f32, to: f32, call: bool) {
     let top = if call { HIGH } else { LOW }
-    let shown = out(t, from, 0.55)
-    let gone = away(t, to, EXIT_S)
-    let mark_w: f32 = 40.0
-    let name_x = X + PAD + mark_w + 11.0
-    let games_x = name_x + std.f32.max(k.home, k.away) + PAD + 2.0
+    let mark_w: f32 = 48.0
+    let name_x = X + PAD + mark_w + 10.0
+    let games_x = name_x + std.f32.max(k.home, k.away) + 6.0
     let points_x = games_x + GAMES_W
-    let wide = points_x + POINTS_W - X
-    let tall = 2.0 * ROW
-    let (one, two) = (top + 0.5 * ROW, top + 1.5 * ROW)
-    let under = top + tall + 6.0
+    let wide = points_x + POINTS_W + 6.0 - X
+    let tall = 2.0 * ROW + 4.0
+    let (one, two) = (top + 1.0 + 0.5 * ROW, top + 3.0 + 1.5 * ROW)
+    let lean: f32 = -2.2
+    let (mid_x, mid_y) = (X + 0.16 * wide, top + 0.5 * tall)
     if call {
-        // The stakes slide out from under the board.
-        let tag = out(t, from + 0.28, 0.5)
-        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: -18.0 * (1.0 - tag) - 8.0 * gone, opacity: ui.clamp01((t - from - 0.28) / 0.12) * (1.0 - gone) })
-        let pill = k.call + 26.0
-        let _ = bloodshot.draw_panel_spec(mut v0, "call.box", ui.Rect.new(X, under, pill, 32.0), bloodshot.PanelSpec { radius: 7.0, fill: MAGENTA })
-        line(mut v0, mut stage, "call", "Balle de match", X + 13.0, under + 16.0, CALL_PT, k.heavy, WHITE)
+        // The stakes pop out from under the board, a little askew.
+        let (w, under) = (k.call + 34.0, top + tall + 15.0)
+        let beat = 1.0 + 0.035 * std.f32.max(std.f32.sin(std.f32.TAU * 1.6 * (t - from)), 0.0)
+        let pose = popping(t, from + 0.26, to - 0.06, 1.6, X + 40.0, under)
+        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { sx: pose.sx * beat, sy: pose.sy * beat, ..pose })
+        sticker(mut v0, "call.box", ui.Rect.new(X + 12.0, under, w, 42.0), 21.0, 3.5, MAGENTA, INK)
+        line(mut v0, mut stage, "call", "Balle de match", X + 29.0, under + 21.0, CALL_PT, k.heavy, WHITE)
         stage.layer_end(v0)
     }
-    let tx = -26.0 * (1.0 - shown) - 12.0 * gone
-    let fade = ui.clamp01((t - from) / 0.14) * (1.0 - gone)
-    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, opacity: fade })
-    let _ = bloodshot.draw_panel_spec(mut v0, "board", ui.Rect.new(X, top, wide, tall), bloodshot.PanelSpec { radius: 10.0, fill: NIGHT })
-    let _ = bloodshot.draw_panel_spec(mut v0, "points", ui.Rect.new(points_x, top, POINTS_W, tall), bloodshot.PanelSpec { radius: 10.0, fill: MAGENTA })
-    let _ = bloodshot.draw_panel_spec(mut v0, "points.edge", ui.Rect.new(points_x, top, 12.0, tall), bloodshot.PanelSpec { fill: MAGENTA })
-    let _ = bloodshot.draw_panel_spec(mut v0, "rule", ui.Rect.new(name_x, top + ROW - 0.5, wide - (name_x - X) - 8.0, 1.0), bloodshot.PanelSpec { fill: ui.Color.srgb(255u8, 255u8, 255u8, 0.22) })
+    let pose = popping(t, from, to, lean, mid_x, mid_y)
+    stage.layer_begin(v0, pose)
+    sticker(mut v0, "board", ui.Rect.new(X, top, wide, tall), 19.0, 4.0, INK, DEEP)
+    // Our row lights up when the point is ours.
+    let _ = bloodshot.draw_panel_spec(mut v0, "points.away", ui.Rect.new(points_x, two - 0.5 * ROW + 3.5, POINTS_W, ROW - 6.0), bloodshot.PanelSpec { radius: 12.0, fill: SKY })
     let mark_h = mark_w * 444.0 / 568.0
-    stage.image(MARK_SLOT, ui.Rect.new(X + PAD - 2.0, top + ROW - 0.5 * mark_h, mark_w, mark_h), 1.0)
+    stage.image(MARK_SLOT, ui.Rect.new(X + PAD - 3.0, top + 0.5 * tall - 0.5 * mark_h, mark_w, mark_h), 1.0)
     line(mut v0, mut stage, "home", "TT SAINT JORY", name_x, one, NAME_PT, k.heavy, WHITE)
-    line(mut v0, mut stage, "away", "VISITEURS", name_x, two, NAME_PT, k.heavy, WHITE)
+    line(mut v0, mut stage, "away", "VISITEURS", name_x, two, NAME_PT, k.heavy, SKY)
     let games_mid = games_x + 0.5 * GAMES_W - 2.0
-    line(mut v0, mut stage, "away.games", "2", games_mid - 0.5 * k.games, two, GAMES_PT, k.heavy, WHITE)
+    let won = !call && t >= COUNTED
+    line(mut v0, mut stage, "home.games", if won { "3" } else { "2" }, games_mid - 0.5 * k.games, one, GAMES_PT, k.heavy, WHITE)
+    line(mut v0, mut stage, "away.games", "2", games_mid - 0.5 * k.games, two, GAMES_PT, k.heavy, SKY)
     let centre = points_x + 0.5 * POINTS_W
-    line(mut v0, mut stage, "away.points", "9", centre - 0.5 * k.nine, two, SCORE_PT, k.heavy, WHITE)
+    line(mut v0, mut stage, "away.points", "9", centre - 0.5 * k.nine, two, SCORE_PT, k.heavy, INK)
     stage.layer_end(v0)
 
-    // Our points ride on their own layer: the old count leaves before the new one lands.
-    let swap = if call { 0.0 } else { ui.clamp01((t - COUNTED) / 0.4) }
-    let old = ui.clamp01(1.0 - 2.0 * swap)
-    let fresh = ui.clamp01(2.0 * swap - 1.0)
-    if old > 0.0 {
-        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, ty: -8.0 * (1.0 - old), opacity: fade * old })
-        line(mut v0, mut stage, "home.games", "2", games_mid - 0.5 * k.games, one, GAMES_PT, k.heavy, WHITE)
-        line(mut v0, mut stage, "ten", "10", centre - 0.5 * k.ten, one, SCORE_PT, k.heavy, WHITE)
+    // The cell of our points leans with the board, and jumps when the count changes: a star flies out behind it.
+    let c = std.f32.cos(pose.rotate_deg * std.f32.PI / 180.0)
+    let sn = std.f32.sin(pose.rotate_deg * std.f32.PI / 180.0)
+    let (dx, dy) = ((centre - mid_x) * pose.sx, (one - mid_y) * pose.sy)
+    let (tx, ty) = (mid_x + dx * c - dy * sn - centre, mid_y + dx * sn + dy * c - one)
+    let age = t - COUNTED
+    let jump = if won { 1.0 + 0.55 * std.f32.exp(-9.0 * age) * std.f32.cos(14.0 * age) } else if !call && age > -0.09 { 1.0 - 0.45 * ui.clamp01((age + 0.09) / 0.09) } else { 1.0 }
+    if won && age < 0.28 {
+        let u = age / 0.28
+        let size = 47.0 * (0.45 + 0.55 * out(u, 0.0, 0.45)) * (1.0 - u * u * u)
+        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, ty })
+        burst(mut stage, centre, one, size + 6.0, 0.2 + 0.5 * u, 11, INK)
+        burst(mut stage, centre, one, size, 0.2 + 0.5 * u, 11, WHITE)
+        burst(mut stage, centre, one, 0.80 * size, 0.2 + 0.5 * u, 11, SKY)
         stage.layer_end(v0)
     }
-    if fresh > 0.0 {
-        let grow = 1.0 + 0.30 * (1.0 - out(t, COUNTED + 0.2, 0.4))
-        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, sx: grow, sy: grow, anchor_x: centre, anchor_y: one, opacity: fade * fresh })
-        line(mut v0, mut stage, "home.games.won", "3", games_mid - 0.5 * k.games, one, GAMES_PT, k.heavy, WHITE)
-        line(mut v0, mut stage, "eleven", "11", centre - 0.5 * k.eleven, one, SCORE_PT, k.heavy, WHITE)
+    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, ty, sx: pose.sx * jump, sy: pose.sy * jump, rotate_deg: pose.rotate_deg - 14.0 * (if won { std.f32.exp(-6.0 * age) * std.f32.sin(15.0 * age) } else { 0.0 }), anchor_x: centre, anchor_y: one })
+    let _ = bloodshot.draw_panel_spec(mut v0, "points.home", ui.Rect.new(points_x, one - 0.5 * ROW + 2.5, POINTS_W, ROW - 6.0), bloodshot.PanelSpec { radius: 12.0, fill: MAGENTA })
+    line(mut v0, mut stage, "home.points", if won { "11" } else { "10" }, centre - 0.5 * (if won { k.eleven } else { k.ten }), one, SCORE_PT, k.heavy, WHITE)
+    stage.layer_end(v0)
+}
+
+/// The shout of the winner, one letter after the other, drawn by hand: each has its own size, lean and height.
+priv const SHOUT_IN: f32 = 10.35
+priv const SHOUT_OUT: f32 = 11.02
+priv const SHOUT_PT: f32 = 88.0
+priv const SHOUT: [str; 7] = ["T", "C", "H", "O", "L", "É", "!"]
+priv fn shouted(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
+    let lean = [-9.0f32, 4.0, -5.0, 5.0, -4.0, 6.0, 12.0]
+    let size = [1.06f32, 0.92, 1.0, 0.94, 1.02, 1.08, 1.24]
+    let drop = [3.0f32, -4.0, 3.0, -3.0, 4.0, -3.0, -6.0]
+    let sum: f32 = 0.0
+    for i in 0..7 { sum += k.shout[i] * size[i] - 3.0 }
+    let x = 270.0 - 0.5 * sum
+    for i in 0..7 {
+        let w = k.shout[i] * size[i]
+        let mid = x + 0.5 * w
+        x += w - 3.0
+        // The whole word climbs to the right.
+        let y = 152.0 - 0.115 * (mid - 270.0) + drop[i]
+        let from = SHOUT_IN + 0.028 * i.to_f32()
+        if t < from { continue }
+        let pose = popping(t, from, SHOUT_OUT + 0.016 * i.to_f32(), lean[i] - 5.0, mid, y + 30.0)
+        // It trembles with the voice, less and less.
+        let shake = 2.4 * std.f32.exp(-2.2 * (t - from))
+        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx: shake * std.f32.sin(61.0 * t + 2.0 * i.to_f32()), ty: shake * std.f32.sin(53.0 * t + 1.3 * i.to_f32()), ..pose })
+        let pt = SHOUT_PT * size[i]
+        let left = mid - 0.5 * w
+        for ring in 0..2u64 {
+            let (rad, n) = if ring == 0 { (12.0f32, 26u64) } else { (6.0f32, 18u64) }
+            for j in 0..n {
+                let a = std.f32.TAU * j.to_f32() / n.to_f32()
+                // The dark rim hangs lower: a hard shadow.
+                let low: f32 = if ring == 0 { 4.0 } else { 0.0 }
+                line(mut v0, mut stage, "shout.$i.$ring.$j", SHOUT[i], left + rad * std.f32.cos(a) + 0.6 * low, y + rad * std.f32.sin(a) + low, pt, k.heavy, if ring == 0 { INK } else { MAGENTA })
+            }
+        }
+        line(mut v0, mut stage, "shout.$i", SHOUT[i], left, y, pt, k.heavy, WHITE)
         stage.layer_end(v0)
     }
 }
@@ -138,12 +214,17 @@ priv fn board(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: blood
 priv fn ending(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
     let dim = out(t, LOGO_IN, 0.7)
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { opacity: dim })
-    let _ = bloodshot.draw_panel_spec(mut v0, "dim", ui.Rect.new(0.0, 0.0, 540.0, 960.0), bloodshot.PanelSpec { fill: ui.Color.srgb(8u8, 6u8, 9u8, 0.64) })
+    // Night falls on the roof alone, in thin steps: the public, the players and the table keep their light under the logo.
+    for i in 0..48 {
+        let y = 10.0 * i.to_f32()
+        let shade = 0.62 * (1.0 - away(y, 300.0, 175.0))
+        let _ = bloodshot.draw_panel_spec(mut v0, "dim.${i}", ui.Rect.new(0.0, y, 540.0, 10.0), bloodshot.PanelSpec { fill: ui.Color.srgb(12u8, 5u8, 20u8, shade) })
+    }
     stage.layer_end(v0)
 
-    let wide: f32 = 300.0
+    let wide: f32 = 290.0
     let tall = wide * 444.0 / 568.0
-    let top: f32 = 323.0
+    let top: f32 = 62.0
     let rise = out(t, LOGO_IN, 0.75)
     let size = 0.90 + 0.10 * rise + 0.012 * ui.clamp01((t - LOGO_IN) / 2.0)
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { sx: size, sy: size, anchor_x: 270.0, anchor_y: top + 0.5 * tall, opacity: ui.clamp01((t - LOGO_IN) / 0.16) })
@@ -151,7 +232,7 @@ priv fn ending(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage
     stage.layer_end(v0)
 
     let word = out(t, LOGO_IN + 0.16, 0.7)
-    let word_w: f32 = 330.0
+    let word_w: f32 = 380.0
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: 22.0 * (1.0 - word), opacity: ui.clamp01((t - LOGO_IN - 0.16) / 0.18) })
     stage.image(WORD_SLOT, ui.Rect.new(270.0 - 0.5 * word_w, top + tall + 16.0, word_w, word_w * 92.0 / 740.0), 1.0)
     stage.layer_end(v0)
@@ -161,5 +242,6 @@ priv fn ending(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage
 pub fn draw_titles(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
     if t >= FIRST_IN && t < FIRST_OUT + EXIT_S { board(k, mut v0, mut stage, t, FIRST_IN, FIRST_OUT, true) }
     if t >= BACK_IN && t < BACK_OUT + EXIT_S { board(k, mut v0, mut stage, t, BACK_IN, BACK_OUT, false) }
+    if t >= SHOUT_IN && t < SHOUT_OUT + EXIT_S + 0.12 { shouted(k, mut v0, mut stage, t) }
     if t >= LOGO_IN { ending(mut v0, mut stage, t) }
 }

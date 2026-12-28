@@ -1,8 +1,0 @@
-/// Neutral pictures of any instant of the match point, for the failures that essai_controle reports.
-namespace bloodshot.essai_images
-
-pub fn main() -> u8 {
-    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
-        try { bloodshot.run_cli(bloodshot.balle_de_match.neutral_views()?) } catch { e => { std.sys.Stdio.eprintln("essai_images: ${e.detail}"); 1u8 } }
-    }
-}

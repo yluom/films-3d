@@ -20,6 +20,7 @@ pub struct Leds {
     gobo: bloodshot.Map3D
     /// Even grey masks of 1 / 17 and 1 / 51, see `favoured`.
     grey: [bloodshot.Map3D; 2]
+    priv blank: bloodshot.Map3D
 }
 
 /// `white` is the training light and `show` the match look, both 0 to 1. `sweep` is the clock of the beams in seconds.
@@ -59,6 +60,8 @@ pub struct LedState {
     pub flight: bool = false
     /// True draws the court lights more often, for the close views of the server, see `favoured`.
     pub favour: bool = false
+    /// Where the public looks: the ball.
+    pub gaze: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.2, z: 0.0 }
 }
 
 
@@ -95,7 +98,7 @@ pub fn leds(mut g: bloodshot.Geometry3D) -> Leds needs { std.sys.Fs } {
         }
     }
     sheet.push_quad([v(-0.5, 0.0, -0.5), v(0.5, 0.0, -0.5), v(0.5, 0.0, 0.5), v(-0.5, 0.0, 0.5)], uv(0.0, 0.0), uv(1.0, 1.0))
-    Leds { card: g.add(bloodshot.Mesh3D.panel()), frames: g.add(move frames), wires: g.add(move wires), sheet: g.add(move sheet), gobo: breakup(mut g), grey: [grey(mut g, 15u8), grey(mut g, 5u8)], rig: rig(mut g), crowd: crowd(mut g), gala: gala(mut g) }
+    Leds { card: g.add(bloodshot.Mesh3D.panel()), frames: g.add(move frames), wires: g.add(move wires), sheet: g.add(move sheet), gobo: breakup(mut g), blank: blank(mut g), grey: [grey(mut g, 15u8), grey(mut g, 5u8)], rig: rig(mut g), crowd: crowd(mut g), gala: gala(mut g) }
 }
 
 /// Level of one bay while the white light arrives: `wave` runs 0 to 1 from the far end (+X) to the camera (-X).
@@ -199,7 +202,7 @@ priv fn half_light(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
     let t = l.sweep
     // The last wide view opens everything a little more.
     let last = ramp(8.5, 9.6, t)
-    let hit = 1.0 + 0.4 * l.accent + 1.70 * last + 3.2 * l.finale
+    let hit = 1.0 + 0.4 * l.accent + 1.20 * last + 1.6 * l.finale
     // It throws no shadow: the heads that rake the roof and the fan pass through it. The factor is pi times its area.
     s.push_area_light(k.card, bloodshot.AreaLight {
         position: at(0.0, 7.0, 0.0), target: at(0.0, 0.0, 0.0), up: v(1.0, 0.0, 0.0), width: 9.0, height: 36.0
@@ -207,14 +210,14 @@ priv fn half_light(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
     })
     for e in [-1.0f32, 1.0] {
         for i in 0..ARCHES {
-            let tone = if i % 2 == 1 { NEUTRAL.mul(8.0) } else if i == 2 { v(0.70, 0.010, 0.62).mul(9.0) } else { v(0.07, 0.24, 1.0).mul(24.0) }
+            let tone = if i % 2 == 1 { v(0.10, 0.50, 1.0).mul(14.0) } else { v(1.0, 0.02, 0.46).mul(12.0) }
             let up = l.arch[i]
             if up <= 0.0 { continue }
             if l.pairs > 0.01 {
                 // Softer for the two arches nearest to the wide view.
                 // The pair opens from the foot of the legs towards the ridge and crosses there.
                 let x = arch_x(i)
-                shaft(k, mut s, Head { from: at(x + 0.5, 0.4, e * 10.2), aim: at(x + 0.5, 8.2, e * (7.4 - 5.6 * ramp(0.0, 1.0, up))) }, (if i % 2 == 1 { v(0.16, 0.56, 1.0).mul(1.15) } else if i == 4 { BLUE.mul(1.6) } else { ROSE.mul(1.5) }).mul((if i == 0 { 0.5 } else if i == 1 { 0.9 } else if i < 4 { 2.6 } else { 5.0 }) * on * l.pairs * up), 1900.0, 1.3, l.soft)
+                shaft(k, mut s, Head { from: at(x + 0.5, 0.4, e * 10.2), aim: at(x + 0.5, 8.2, e * (7.4 - 5.6 * ramp(0.0, 1.0, up))) }, (if i % 2 == 1 { v(0.04, 0.44, 1.0).mul(1.3) } else { HOT.mul(1.25) }).mul((if i == 0 { 0.5 } else if i == 1 { 0.9 } else if i < 4 { 2.6 } else { 5.0 }) * on * l.pairs * up), 1900.0, 1.3, l.soft)
             }
             s.spot(k.card, bloodshot.Spot3D { center: at(arch_x(i), 0.25, e * 10.7), aim: at(arch_x(i), 7.2, e * 10.35), width: 0.5, height: 0.3, inner_deg: 6.0, outer_deg: 24.0, scatter: 0.0 }
                 .irradiance_at_aim(dye(l, tone, i).mul(on * hit * up * (chase(i.to_f32(), t) * (1.0 - l.pairs) + l.pairs))))
@@ -252,7 +255,7 @@ priv fn half_light(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
         // A blue pool behind each player, so that dark kit and dark rubber keep an edge.
         s.project(k.card, bloodshot.Spot3D { center: at(g * 7.6, 4.6, 0.6), aim: at(g * 5.6, 0.0, -0.8), width: 0.8, height: 0.4, inner_deg: 8.0, outer_deg: 32.0, scatter: 0.0 }.irradiance_at_aim(BLUE.mul((if g < 0.0 { 2.5 } else { 9.0 }) * on * l.fan)))
         let x = -g * (0.7 + 1.7 * std.f32.sin(0.90 * t + 0.7))
-        rake(k, mut s, at(g * 5.8, 6.4, g * 4.9), at(x, 0.0, g * 3.0), (if g < 0.0 { ROSE.mul(30.0) } else { BLUE.mul(44.0 * (1.0 - 0.90 * last) * l.veil) }).mul(on * l.fan * hit * if l.flight { 0.0 } else { 1.0 }), 12.0, 0.25 * t, 9.0)
+        rake(k, mut s, at(g * 5.8, 6.4, g * 4.9), at(x, 0.0, g * 3.0), (if g < 0.0 { ROSE.mul(30.0 * (1.0 - 0.85 * l.finale)) } else { BLUE.mul(44.0 * (1.0 - 0.90 * last) * l.veil) }).mul(on * l.fan * hit * if l.flight { 0.0 } else { 1.0 }), 12.0, 0.25 * t, 9.0)
     }
 }
 /// One moving head: a broken soft pool on what it hits, and a veil in the haze.
@@ -262,8 +265,6 @@ priv fn rake(k: Leds, mut s: bloodshot.Scene3D, from: bloodshot.V3, aim: bloodsh
 
 priv const ICE: bloodshot.V3 = bloodshot.V3 { x: 0.50, y: 0.78, z: 1.0 }
 priv const BLUE: bloodshot.V3 = bloodshot.V3 { x: 0.10, y: 0.32, z: 1.0 }
-/// Neutral on wood: the boards and the glulam keep their own colour.
-priv const NEUTRAL: bloodshot.V3 = bloodshot.V3 { x: 0.56, y: 0.77, z: 1.0 }
 priv const VIOLET: bloodshot.V3 = bloodshot.V3 { x: 0.28, y: 0.05, z: 1.0 }
 priv const ROSE: bloodshot.V3 = bloodshot.V3 { x: 0.62, y: 0.010, z: 0.62 }
 priv const FANS: u64 = 10
@@ -370,12 +371,12 @@ priv fn battens() -> bloodshot.Mesh3D {
         for j in 0..12 {
             let a = 1.5 + 5.6 * j.to_f32() / 12.0
             let b = a + 5.6 / 12.0
-            rod(mut m, at(0.0, a, s * (leg_in(a) - 0.02)), at(0.0, b, s * (leg_in(b) - 0.02)), 0.016)
+            rod(mut m, at(0.0, a, s * (leg_in(a) - 0.05)), at(0.0, b, s * (leg_in(b) - 0.05)), 0.045)
         }
         for j in 0..16 {
             let a = 10.0 - 9.6 * j.to_f32() / 16.0
             let b = a - 9.6 / 16.0
-            rod(mut m, at(0.0, under(a) - 0.02, s * a), at(0.0, under(b) - 0.02, s * b), 0.016)
+            rod(mut m, at(0.0, under(a) - 0.05, s * a), at(0.0, under(b) - 0.05, s * b), 0.045)
         }
     }
     m
@@ -449,6 +450,13 @@ priv fn rig(mut g: bloodshot.Geometry3D) -> Rig3 needs { std.sys.Fs } {
     }
 }
 
+/// Colour of the tube of arch `i`: club magenta and ice in turn.
+priv fn tube(l: LedState, i: u64) -> bloodshot.V3 {
+    let ice = v(0.10, 0.50, 1.0)
+    let pink = v(1.0, 0.03, 0.42)
+    let own = if i % 2 == 0 { pink } else { ice }
+    own.lerp(if i % 2 == 0 { ice } else { pink }, 0.8 * l.gala * blush(l.film) * run(l, i.to_f32()))
+}
 priv fn lit(l: LedState, c: bloodshot.V3, q: f32) -> bloodshot.Material3D {
     bloodshot.Material3D { emission: c.mul(std.f32.max(q * l.show, 0.0)), ..paint(22u8, 22u8, 26u8, 0.3) }
 }
@@ -456,9 +464,9 @@ priv fn lit(l: LedState, c: bloodshot.V3, q: f32) -> bloodshot.Material3D {
 priv fn dress_hall(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
     let still = bloodshot.Transform3D {}
     let r = k.rig
-    s.instance(r.mat, still, bloodshot.Material3D { weather: bloodshot.Weathering { mottle: 0.30, scale: 0.6, ..bloodshot.Weathering {} }, ..paint(13u8, 15u8, 23u8, 0.33) })
+    s.instance(r.mat, still, bloodshot.Material3D { emission: v(0.0045, 0.0030, 0.0120).mul(l.show * hush_of(l)), emissive_map: k.blank, ..paint(34u8, 28u8, 58u8, 0.36) })
     for i in 0..ARCHES {
-        s.instance(r.batten, bloodshot.Transform3D.at(v(arch_x(i), 0.0, 0.0)), lit(l, (if i == 2 { v(0.72, 0.03, 0.42) } else { v(0.34, 0.60, 1.0).lerp(v(0.80, 0.03, 0.46), l.gala * blush(l.film) * run(l, i.to_f32())) }).mul(1.6 * l.hall), l.arch[i] * chase(i.to_f32(), l.sweep) * (1.0 + 3.2 * run(l, i.to_f32()) + 7.0 * l.flash)))
+        s.instance(r.batten, bloodshot.Transform3D.at(v(arch_x(i), 0.0, 0.0)), lit(l, tube(l, i).mul(1.7 * l.hall), l.arch[i] * chase(i.to_f32(), l.sweep) * (1.0 + 3.2 * run(l, i.to_f32()) + 7.0 * l.flash)))
     }
     s.instance(r.steel, still, paint(26u8, 26u8, 30u8, 0.45))
     s.instance(r.body, still, paint(14u8, 14u8, 16u8, 0.4))
@@ -476,7 +484,7 @@ priv fn dress_hall(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
 /// stays the only light that models players, table and ball.
 priv fn beams(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
     let t = l.sweep
-    let ice = 1.0 + 0.45 * l.accent + 1.0 * ramp(8.5, 9.6, t) + 2.6 * l.finale + 2.2 * l.flash
+    let ice = 1.0 + 0.45 * l.accent + 0.7 * ramp(8.5, 9.6, t) + 0.9 * l.finale + 2.2 * l.flash
     if l.fan > 0.01 {
         for i in 0..FANS {
             let h = fan_head(i)
@@ -486,7 +494,7 @@ priv fn beams(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
             // In the opening number neighbours cross, thrown wide by the hit.
             let cross = l.gala * std.f32.sin(3.8 * (l.film - BIG_HIT) + 0.35 * i.to_f32())
             let aim = aim.add(v((if i % 2 == 0 { 7.0 } else { -7.0 }) * cross, (if l.film < CUT_SHOW { -2.4 } else { 0.0 }) * l.gala * std.f32.sin(1.9 * (l.film - BIG_HIT) - 0.6 * i.to_f32()), 0.0))
-            shaft(k, mut s, Head { from: h.from, aim }, dye(l, (if i % 2 == 0 { v(0.30, 0.62, 1.0) } else { v(0.12, 0.36, 1.0).mul(1.4) }), i).mul(0.6 * l.show * l.fan * ice), 3000.0, 1.25 * (1.0 + 0.9 * l.gala), l.soft)
+            shaft(k, mut s, Head { from: h.from, aim }, dye(l, (if i % 2 == 0 { v(0.12, 0.56, 1.0).mul(1.1) } else { HOT.lerp(v(0.12, 0.36, 1.0), 0.35).mul(1.3) }), i).mul(0.6 * l.show * l.fan * ice), 3000.0, 1.25 * (1.0 + 0.9 * l.gala), l.soft)
         }
     }
     if l.heads > 0.01 {
@@ -516,13 +524,18 @@ priv fn beams(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
                 // High, so that the shadow of the player falls at his feet and not far across the mat. Softer on the bowed head of the server.
                 let power = (if q == l.key_side { 7.0 } else { 11.0 }) * if l.key_side > 0.0 && e < 0.0 { 0.55 } else { 1.0 }
                 s.project(k.card, favoured(k, bloodshot.Spot3D { center: at(e * 5.0, 5.2, 2.6 * q), aim: at(e * 2.25, 1.25, -0.2), width: 0.9, height: 0.6, inner_deg: 7.0, outer_deg: 15.0, scatter: 0.0 }
-                    .irradiance_at_aim((if l.flight && q < 0.0 { v(0.04, 0.20, 0.80) } else { v(0.46, 0.72, 1.0) }).mul(power * court * l.near * if e < 0.0 { l.rim } else { 1.0 })), ours))
+                    .irradiance_at_aim((if l.finale > 0.0 && q < 0.0 { v(0.10, 0.03, 0.30) } else if l.flight && q < 0.0 { v(0.04, 0.20, 0.80) } else { v(0.46, 0.72, 1.0) }).mul(power * court * l.near * if e < 0.0 { l.rim } else { 1.0 })), ours))
             }
             // A magenta kicker near the floor, on the dark side. Projected: the panel of a soft light would stand on the mat as a dark thing.
             s.project(k.card, favoured(k, bloodshot.Spot3D { center: at(e * 4.3, 0.35, -2.7 * l.key_side), aim: at(e * 2.2, 0.75, -0.2), width: 1.3, height: 0.5, inner_deg: 8.0, outer_deg: 24.0, scatter: 0.0 }
                 .irradiance_at_aim(v(0.46, 0.04, 0.66).mul(1.6 * court)), ours))
         }
     }
+    // The last view: one warm front light a player from beside the lens, so that both faces stay bright under the logo.
+    if l.finale > 0.0 { for e in [-1.0f32, 1.0] {
+        s.project(k.card, bloodshot.Spot3D { center: at(e * 1.7, 0.95, 5.0), aim: at(e * 2.5, 1.35, 0.6), width: 1.0, height: 0.8, inner_deg: 11.0, outer_deg: 21.0, scatter: 0.0 }
+            .irradiance_at_aim(v(1.0, 0.92, 0.86).mul(6.5 * l.show * l.finale)))
+    } }
     if l.key > 0.01 {
         let q = l.key_side
         let on = l.show * l.key
@@ -550,8 +563,8 @@ pub fn hero_light(k: Leds, mut s: bloodshot.Scene3D, chest: bloodshot.V3, eye: b
     // The key stands on the side of the net.
     let q: f32 = if r.dot(v(-chest.x, 0.0, -chest.z)) >= 0.0 { 1.0 } else { -1.0 }
     let face = chest.add(v(0.0, 0.18, 0.0))
-    s.spot(k.card, bloodshot.Spot3D { center: chest.add(d.mul(1.5)).add(r.mul(2.3 * q)).add(v(0.0, 2.2, 0.0)), aim: face, width: 1.2, height: 1.0, inner_deg: 16.0, outer_deg: 32.0, scatter: 0.0 }
-        .irradiance_at_aim(v(1.0, 0.90, 0.77).mul(7.0)))
+    s.spot(k.card, bloodshot.Spot3D { center: chest.add(d.mul(1.5)).add(r.mul(1.5 * q)).add(v(0.0, 0.95, 0.0)), aim: face, width: 1.2, height: 1.0, inner_deg: 16.0, outer_deg: 32.0, scatter: 0.0 }
+        .irradiance_at_aim(v(1.0, 0.90, 0.77).mul(9.5)))
     for e in [-1.0f32, 1.0] {
         s.project(k.card, bloodshot.Spot3D { center: chest.sub(d.mul(2.6)).add(r.mul(1.9 * e)).add(v(0.0, 1.8, 0.0)), aim: face, width: 0.6, height: 0.6, inner_deg: 12.0, outer_deg: 24.0, scatter: 0.0 }
             .irradiance_at_aim(v(0.44, 0.70, 1.0).mul(if e == q { 15.0 } else { 28.0 })))
@@ -576,7 +589,10 @@ pub fn shirt_light(k: Leds, mut s: bloodshot.Scene3D, head: bloodshot.V3, on: f3
         .irradiance_at_aim(v(1.0, 0.94, 0.88).mul(6.0 * on)))
 }
 priv fn shaft(k: Leds, mut s: bloodshot.Scene3D, h: Head, tone: bloodshot.V3, scatter: f32, half_deg: f32, soft: f32) {
-    s.spot(k.card, bloodshot.Spot3D { center: h.from, aim: h.aim, width: 0.16, height: 0.16, inner_deg: 0.2 * half_deg, outer_deg: half_deg * soft, scatter }.irradiance_at_aim(tone.mul(1.0 / (soft * soft))))
+    // A crisp edge, except for the lenses that hug the ball or a face.
+    let core: f32 = if soft < 1.3 { 0.74 } else { 0.2 }
+    let tone = tone.mul(if soft < 1.3 { 0.72 } else { 1.0 })
+    s.spot(k.card, bloodshot.Spot3D { center: h.from, aim: h.aim, width: 0.16, height: 0.16, inner_deg: core * half_deg, outer_deg: half_deg * soft, scatter }.irradiance_at_aim(tone.mul(1.0 / (soft * soft))))
 }
 
 /// Haze that makes the beams visible. Zero show means clear air.

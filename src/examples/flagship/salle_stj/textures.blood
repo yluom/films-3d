@@ -76,16 +76,9 @@ impl bloodshot.PixelKernel<f32> for PlankHeight {
     }
 }
 
-/// Sports vinyl, 5 m a tile: mottled olive, fine speckle, black shoe marks.
+/// Sports vinyl, 5 m a tile: clean olive, hardly mottled.
 @derive(Copy)
 priv struct Vinyl { size: u32 }
-priv fn Vinyl.scuff(k: Vinyl, u: f32, w: f32) -> f32 {
-    let n = bloodshot.Noise { seed: 91u32 }
-    let a = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 15u32, period_y: 12u32, octaves: 2u32 })
-    let mask = n.fbm2_tile(u + 0.37, w + 0.11, bloodshot.TileNoiseOptions { period_x: 37u32, period_y: 41u32, octaves: 2u32 })
-    let thin = 1.0 - ramp(0.002, 0.008, std.f32.abs(a - 0.52))
-    thin * ramp(0.67, 0.80, mask)
-}
 @derive(Copy)
 priv struct VinylColor { k: Vinyl }
 impl bloodshot.PixelKernel<bloodshot.Rgba2D> for VinylColor {
@@ -94,9 +87,8 @@ impl bloodshot.PixelKernel<bloodshot.Rgba2D> for VinylColor {
         let u = (x.to_f32() + 0.5) / kernel.k.size.to_f32()
         let w = (y.to_f32() + 0.5) / kernel.k.size.to_f32()
         let cloud = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 5u32, period_y: 5u32, octaves: 5u32 }) - 0.5
-        let speck = n.hash2((x / 2u32).to_i32(), (y / 2u32).to_i32()) - 0.5
-        let l = (1.0 + 0.30 * cloud + 0.07 * speck) * (1.0 - 0.30 * kernel.k.scuff(u, w))
-        let c = bloodshot.V3.srgb(116u8, 118u8, 66u8)
+        let l = 1.0 + 0.07 * cloud
+        let c = bloodshot.V3.srgb(146u8, 160u8, 72u8)
         bloodshot.Rgba2D { r: c.x * l, g: c.y * l, b: c.z * l, a: 1.0 }
     }
 }
@@ -108,13 +100,11 @@ impl bloodshot.PixelKernel<f32> for VinylRough {
         let u = (x.to_f32() + 0.5) / kernel.k.size.to_f32()
         let w = (y.to_f32() + 0.5) / kernel.k.size.to_f32()
         let wide = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 4u32, period_y: 4u32, octaves: 5u32 })
-        // Mop trails, long and faint.
-        let mop = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 2u32, period_y: 46u32, octaves: 3u32 })
-        std.f32.clamp(0.25 + 0.26 * (wide - 0.5) + 0.16 * (mop - 0.5) + 0.22 * kernel.k.scuff(u, w), 0.12, 0.7)
+        std.f32.clamp(0.34 + 0.08 * (wide - 0.5), 0.12, 0.7)
     }
 }
 
-/// Satin table lacquer: faint cloudiness and hairline wear, 1 m a tile.
+/// Satin table lacquer: faint cloudiness, 1 m a tile.
 @derive(Copy)
 priv struct Lacquer { size: u32 }
 impl bloodshot.PixelKernel<f32> for Lacquer {
@@ -123,8 +113,7 @@ impl bloodshot.PixelKernel<f32> for Lacquer {
         let u = (x.to_f32() + 0.5) / kernel.size.to_f32()
         let w = (y.to_f32() + 0.5) / kernel.size.to_f32()
         let cloud = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 6u32, period_y: 6u32, octaves: 5u32 }) - 0.5
-        let hair = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 5u32, period_y: 90u32, octaves: 2u32 }) - 0.5
-        std.f32.clamp(0.30 + 0.07 * cloud + 0.03 * hair, 0.15, 0.6)
+        std.f32.clamp(0.32 + 0.02 * cloud, 0.15, 0.6)
     }
 }
 

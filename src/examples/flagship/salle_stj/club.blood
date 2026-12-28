@@ -70,12 +70,12 @@ priv fn drapes() -> Vec<Drape> {
 }
 priv fn cloth_paint(kind: u64) -> bloodshot.Material3D {
     match kind {
-        3 => paint(24u8, 27u8, 84u8, 0.60)
-        4 => paint(22u8, 42u8, 196u8, 0.55)
-        5 => paint(20u8, 48u8, 36u8, 0.62)
-        6 => paint(86u8, 84u8, 74u8, 0.70)
-        8 => paint(44u8, 32u8, 34u8, 0.62)
-        _ => paint(14u8, 14u8, 21u8, 0.62)
+        3 => paint(44u8, 44u8, 140u8, 0.60)
+        4 => paint(36u8, 70u8, 232u8, 0.55)
+        5 => paint(30u8, 104u8, 78u8, 0.62)
+        6 => paint(140u8, 128u8, 128u8, 0.70)
+        8 => paint(92u8, 44u8, 84u8, 0.62)
+        _ => paint(40u8, 34u8, 58u8, 0.62)
     }
 }
 
@@ -133,7 +133,7 @@ priv fn place_club(h: Hall, mut s: bloodshot.Scene3D, works: bool) {
     for t in club_tables() {
         if works && t.look == 0 && t.x < -5.0 && std.f32.abs(t.z + 3.08) < 0.1 { continue }
         let m = bloodshot.Transform3D.at(v(t.x, 0.0, t.z))
-        let top = if t.look == 1 { bloodshot.V3.srgb(38u8, 48u8, 42u8) } else { bloodshot.V3.srgb(56u8, 50u8, 96u8) }
+        let top = if t.look == 1 { bloodshot.V3.srgb(40u8, 110u8, 84u8) } else { bloodshot.V3.srgb(62u8, 66u8, 168u8) }
         s.instance(k.top, m, bloodshot.Material3D { albedo: top, roughness: 0.36, ..bloodshot.Material3D {} })
         s.instance(k.lines, m, paint(232u8, 232u8, 226u8, 0.42))
         s.instance(k.steel, m, match t.look { 1 => pine, 2 => pine, 3 => paint(34u8, 52u8, 104u8, 0.4), _ => paint(120u8, 122u8, 128u8, 0.36) })

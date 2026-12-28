@@ -1,0 +1,403 @@
+/// Cartoon acting on the rig of motion.blood: key poses by hand, in film time, for both players of the match and of the wait.
+/// Every place is in the player's own frame: x toward the net, y up from the table top, z to his right. Angles in degrees.
+/// A turn is positive to his right, a lean forward, a tip to his right. The blade meets the ball by construction: near each
+/// contact the arm is solved again for the exact place of the ball, and the difference fades out on both sides.
+/// The choreography is in toon_keys.blood.
+namespace bloodshot.balle_de_match
+
+/// One player's part. Each list is flat, one row a key, its time first.
+/// trunk (13): hips x y z, pelvis turn lean tip, chest turn lean tip, right shoulder up, left shoulder up, spring of the legs (0 to 1)
+/// head (5): turn, up, tip, share of the ball in the gaze
+/// right (10): blade from the shoulder (ahead, up, right, along the chest's turn), wrist (to the palm, to the thumb, palm up), elbow direction
+/// left (10): wrist from the shoulder (ahead, up, out), hand, elbow direction
+/// tray (2): 1 while the free palm carries the ball
+/// steps (9): start, end, foot (0 right, 1 left), ball of the foot x z, heading, height, heel at the push off, toes up at the landing
+/// heels (6): right heel, left heel (below 0 the toes rise), knees out right and left, height of a jump
+priv struct ToonScore { trunk: Vec<f32>, head: Vec<f32>, right: Vec<f32>, left: Vec<f32>, tray: Vec<f32>, steps: Vec<f32>, heels: Vec<f32>, hits: Vec<ToonHit>, beat: f32 }
+/// A contact at film time `t`: blade centre, normal of the red side, and how long the exact arm fades in and out.
+@derive(Copy)
+priv struct ToonHit { t: f32, p: bloodshot.V3, n: bloodshot.V3, face: f32, before: f32, after: f32 }
+/// What to add to the keys at a contact.
+@derive(Copy)
+priv struct ToonFix { t: f32, before: f32, after: f32, p: bloodshot.V3, a: bloodshot.V3, pole: f32 }
+/// The lists cut into channels.
+priv struct ToonScorePart { trunk: Vec<Vec<Key>>, head: Vec<Vec<Key>>, right: Vec<Vec<Key>>, left: Vec<Vec<Key>>, tray: Vec<Vec<Key>>, heels: Vec<Vec<Key>>, steps: Vec<f32>, beat: f32 }
+
+priv fn toon_channels(k: [f32], width: u64) -> Vec<Vec<Key>> {
+    let out: Vec<Vec<Key>> = []
+    for c in 1..width {
+        let one: Vec<Key> = []
+        for i in 0..k.len / width { one.push(Key { w: k[i * width], x: k[i * width + c] }) }
+        out.push(one)
+    }
+    out
+}
+priv fn toon_part_of(s: ToonScore) -> ToonScorePart {
+    ToonScorePart { trunk: toon_channels(s.trunk.view_of(), 13), head: toon_channels(s.head.view_of(), 5), right: toon_channels(s.right.view_of(), 10), left: toon_channels(s.left.view_of(), 10), tray: toon_channels(s.tray.view_of(), 2), heels: toon_channels(s.heels.view_of(), 6), steps: s.steps.clone(), beat: s.beat }
+}
+/// A channel with its corners rounded over two hundredths of a second.
+priv fn toon_read(k: [Key], t: f32) -> f32 {
+    let h: f32 = 0.010
+    0.08 * (spline(k, t - 2.0 * h) + spline(k, t + 2.0 * h)) + 0.24 * (spline(k, t - h) + spline(k, t + h)) + 0.36 * spline(k, t)
+}
+priv fn toon_three(k: Vec<Vec<Key>>, i: u64, t: f32) -> bloodshot.V3 { v(toon_read(k[i].view_of(), t), toon_read(k[i + 1].view_of(), t), toon_read(k[i + 2].view_of(), t)) }
+
+priv fn toon_mirrored(s: Side, x: f32, y: f32, z: f32) -> bloodshot.V3 { v(s.f * x, y, s.f * z) }
+/// A trunk bone turned, leaned forward and tipped to the right, with the axes of the rig: x left, y up, z front.
+priv fn toon_block(s: Side, turn: f32, lean: f32, tip: f32, at: bloodshot.V3) -> bloodshot.Transform3D {
+    let fwd = yawed(s, turn)
+    let right = v(-fwd.z, 0.0, fwd.x)
+    let up0 = UP.mul(std.f32.cos(rad(lean))).add(fwd.mul(std.f32.sin(rad(lean))))
+    let z = fwd.mul(std.f32.cos(rad(lean))).sub(UP.mul(std.f32.sin(rad(lean))))
+    let y = up0.mul(std.f32.cos(rad(tip))).add(right.mul(std.f32.sin(rad(tip))))
+    bloodshot.Transform3D { x: y.cross(z), y, z, origin: at }
+}
+priv fn toon_between(a: bloodshot.Transform3D, b: bloodshot.Transform3D, u: f32, at: bloodshot.V3) -> bloodshot.Transform3D {
+    placed(slerp(quat_of(a.x, a.y, a.z), quat_of(b.x, b.y, b.z), u), at)
+}
+/// From a place along the chest's turn (ahead, up, right) to the world.
+priv fn toon_beside(s: Side, turn: f32, p: bloodshot.V3) -> bloodshot.V3 {
+    let fwd = yawed(s, turn)
+    fwd.mul(p.x).add(UP.mul(p.y)).add(v(-fwd.z, 0.0, fwd.x).mul(p.z))
+}
+priv fn toon_shoulder_at(b: Build, chest: bloodshot.Transform3D, stern: bloodshot.V3, e: f32, lift: f32, ahead: f32) -> bloodshot.V3 {
+    let away = chest.x.mul(-e)
+    let c = std.f32.cos(rad(lift))
+    stern.add(away.mul(c * std.f32.cos(rad(ahead))).add(chest.y.mul(std.f32.sin(rad(lift)))).add(chest.z.mul(c * std.f32.sin(rad(ahead)))).mul(b.shoulder))
+}
+/// The collar follows a high or far hand, as the girdle does.
+priv fn toon_collar(d: bloodshot.V3, chest: bloodshot.Transform3D) -> (f32, f32) {
+    let up = d.dot(chest.y)
+    let ahead = d.dot(chest.z)
+    (4.0 + 26.0 * ease((up + 0.10) / 0.60), 16.0 * ease((ahead - 0.15) / 0.50) - 12.0 * ease((-ahead - 0.05) / 0.45))
+}
+
+/// What the free palm carries and what the eyes may follow.
+priv struct ToonWorld { ball: Vec<bloodshot.V3>, held: Vec<bloodshot.V3>, rate: f32 }
+priv fn toon_along(p: [bloodshot.V3], q0: f32) -> bloodshot.V3 {
+    let q = std.f32.clamp(q0, 0.0, (p.len - 2).to_f32())
+    let i = q.to_u64()
+    p[i].lerp(p[i + 1], q - i.to_f32())
+}
+priv fn ToonWorld.at(o: ToonWorld, t: f32) -> bloodshot.V3 { toon_along(o.ball.view_of(), t * o.rate) }
+priv fn ToonWorld.tray(o: ToonWorld, t: f32) -> bloodshot.V3 { toon_along(o.held.view_of(), t * o.rate) }
+/// Where the ball lies in the open hand, and the directions of that hand.
+priv const LIE: [f32; 3] = [0.006, 0.092, 0.041]
+/// `way` is where the fingers point.
+priv fn toon_tray_hand(ball: bloodshot.V3, way: bloodshot.V3) -> bloodshot.Transform3D {
+    let y = v(way.x, 0.0, way.z).unit()
+    let z = UP.sub(y.mul(UP.dot(y))).unit()
+    let x = y.cross(z)
+    bloodshot.Transform3D { x, y, z, origin: ball.sub(x.mul(LIE[0])).sub(y.mul(LIE[1])).sub(z.mul(LIE[2])) }
+}
+/// Weight of a contact: 1 at its time, flat there, 0 outside.
+priv fn toon_close_to(f: ToonFix, t: f32) -> f32 { if t < f.t { ease(1.0 - (f.t - t) / f.before) } else { ease(1.0 - (t - f.t) / f.after) } }
+
+priv struct ToonBody { bones: Vec<bloodshot.Transform3D>, racket: bloodshot.Transform3D, shoulder: bloodshot.V3, aimed: bloodshot.V3, turn: f32, missing: f32 }
+/// The arm of the racket, stretched by up to 12 % when the blade is out of reach.
+priv fn toon_reach(sh: bloodshot.V3, p: bloodshot.V3, b: Build, a: bloodshot.V3, pole: bloodshot.V3, more: f32) -> (bloodshot.V3, bloodshot.Transform3D, f32, Build) {
+    let k: f32 = 1.0 + more
+    let long = Build { arm: b.arm * k, fore: b.fore * k, ..b }
+    let (el, f, miss) = arm_at(sh, p, long, a, pole)
+    for _i in 0..4 {
+        if miss < 0.0005 || k > 1.119 { break }
+        k = std.f32.min(k + miss / (b.arm + b.fore), 1.12)
+        long = Build { arm: b.arm * k, fore: b.fore * k, ..b }
+        let (e2, f2, m2) = arm_at(sh, p, long, a, pole)
+        el = e2
+        f = f2
+        miss = m2
+    }
+    (el, f, miss, long)
+}
+
+/// The whole figure at film time `t`.
+priv fn toon_figure_at(s: Side, b: Build, k: ToonScorePart, fixes: [ToonFix], o: ToonWorld, hits: [ToonHit], t: f32) -> ToonBody {
+    let hips = toon_three(k.trunk, 0, t)
+    let pel = toon_three(k.trunk, 3, t)
+    let top = toon_three(k.trunk, 6, t)
+    let up_r = toon_read(k.trunk[9].view_of(), t)
+    let up_l = toon_read(k.trunk[10].view_of(), t)
+    let spring = toon_read(k.trunk[11].view_of(), t)
+    // Dancing on the balls of the feet, and the breath that keeps every hold alive.
+    let beat = std.f32.TAU * k.beat * t
+    let sway = std.f32.sin(0.5 * beat)
+    hips = hips.add(v(0.0, spring * 0.030 * (std.f32.cos(beat) - 0.6) + 0.0035 * std.f32.sin(2.3 * t), spring * 0.050 * sway + 0.004 * std.f32.sin(1.1 * t + 0.7)))
+    pel = pel.add(v(spring * 4.0 * sway, 0.0, -spring * 3.0 * sway))
+    top = top.add(v(-spring * 3.0 * sway, spring * 2.0 * std.f32.cos(beat - 0.6) + 0.9 * std.f32.sin(2.3 * t - 0.5), spring * 2.5 * sway + 0.6 * std.f32.sin(1.1 * t)))
+    let pelvis = toon_block(s, pel.x, pel.y, pel.z, toon_mirrored(s, hips.x, hips.y, hips.z))
+    let high = toon_block(s, top.x, top.y, top.z, v(0.0, 0.0, 0.0))
+    let spine = toon_between(pelvis, high, 0.5, pelvis.origin.add(pelvis.y.mul(b.waist)))
+    let chest = bloodshot.Transform3D { origin: spine.origin.add(spine.y.mul(b.rib)), ..high }
+    let neck = chest.origin.add(chest.y.mul(b.top))
+    // The head: an own direction, partly drawn to the ball.
+    let nod = toon_three(k.head, 0, t)
+    let heed = toon_read(k.head[3].view_of(), t)
+    let yaw = nod.x
+    let pitch = nod.y
+    if heed > 0.0 {
+        let eye = neck.add(UP.mul(0.17)).add(chest.z.mul(0.06))
+        let d = v(0.0, 0.0, 0.0)
+        for i in 0..5 { d = d.add(o.at(t - 0.05 + 0.025 * i.to_f32()).sub(eye).unit()) }
+        let along = toon_mirrored(s, d.x, d.y, d.z)
+        let y = std.f32.atan2(along.z, along.x) * DEG
+        let turned = y - top.x
+        turned = 66.0 * std.f32.sin(std.f32.clamp(turned / 66.0, -1.57, 1.57))
+        let p = std.f32.clamp(std.f32.atan2(along.y, std.f32.hypot(along.x, along.z)) * DEG, -42.0, 45.0)
+        yaw = glide1(yaw, top.x + turned, heed)
+        pitch = glide1(pitch, 0.75 * p, heed)
+    }
+    let aim = toon_block(s, yaw, -pitch, nod.z + spring * 2.0 * std.f32.sin(0.5 * beat - 0.7), v(0.0, 0.0, 0.0))
+    let mid = toon_between(chest, aim, 0.5, neck)
+    let skull = neck.add(mid.y.mul(b.neck)).add(chest.z.mul(0.018))
+    let head = bloodshot.Transform3D { origin: skull, ..aim }
+    let stern = neck.sub(chest.y.mul(0.045))
+    let out: Vec<bloodshot.Transform3D> = [pelvis, spine, chest, bone(neck, skull, chest.z.add(head.z)), head]
+
+    // Racket arm.
+    let want = toon_beside(s, top.x, toon_three(k.right, 0, t))
+    let (l0, a0) = toon_collar(want, chest)
+    let sh = toon_shoulder_at(b, chest, stern, 1.0, l0 + up_r, a0)
+    let p = sh.add(want)
+    let a = toon_three(k.right, 3, t)
+    let pole = toon_beside(s, top.x, toon_three(k.right, 6, t))
+    let more: f32 = 0.0
+    let spun: f32 = 0.0
+    for f in fixes {
+        let g = toon_close_to(f, t)
+        p = p.add(f.p.mul(g))
+        a = a.add(f.a.mul(g))
+        spun += f.pole * g
+        more = std.f32.max(more, 0.06 * ease(1.0 - std.f32.abs(t - f.t) / 0.10))
+    }
+    if spun != 0.0 { pole = about(p.sub(sh), pole, spun) }
+    let (el, fore, miss, long) = toon_reach(sh, p, b, a, pole, more)
+    // No ball goes through the blade: it gives way along its own normal.
+    for h in hits {
+        if std.f32.abs(t - h.t) > 0.30 { continue }
+        let r = racket_in(wrist_set(fore, fore.point(v(0.0, long.fore, 0.0)), a))
+        let q = local(r, o.at(t))
+        let need = DRAWN + 0.0066 - h.face * q.z
+        let near = 1.0 - ease((std.f32.hypot(q.x, q.y) - 0.085) / 0.05)
+        if need > 0.0 && need < 0.20 && near > 0.0 {
+            p = p.sub(r.z.mul(h.face * need * near))
+            let (e2, f2, m2, g2) = toon_reach(sh, p, b, a, pole, more)
+            el = e2
+            fore = f2
+            miss = m2
+            long = g2
+        }
+    }
+    let hand = wrist_set(fore, fore.point(v(0.0, long.fore, 0.0)), a)
+    let racket = racket_in(hand)
+    out.push(bone(stern.add(chest.x.mul(-0.02)), sh, chest.z))
+    out.push(toon_hinge(sh, el, fore.x))
+    out.push(fore)
+    out.push(hand)
+
+    // Free arm.
+    let r = toon_three(k.left, 0, t)
+    let to = toon_beside(s, top.x, v(r.x, r.y, -r.z))
+    let (l1, a1) = toon_collar(to, chest)
+    let sl = toon_shoulder_at(b, chest, stern, -1.0, l1 + up_l, a1)
+    let w = sl.add(to)
+    let pl = toon_three(k.left, 6, t)
+    let pole_l = toon_beside(s, top.x, v(pl.x, pl.y, -pl.z))
+    let al = toon_three(k.left, 3, t)
+    let carry = std.f32.clamp(toon_read(k.tray[0].view_of(), t), 0.0, 1.0)
+    let flat = toon_tray_hand(o.tray(t), o.tray(t).sub(sl))
+    if carry > 0.0 {
+        // The fingers go on in the line of the forearm.
+        for _i in 0..3 { flat = toon_tray_hand(o.tray(t), flat.origin.sub(joint(sl, flat.origin, b.arm, b.fore, pole_l)).unit().add(chest.z.mul(0.25))) }
+        w = w.lerp(flat.origin, carry)
+    }
+    let far = w.sub(sl).length()
+    let kl = std.f32.clamp(far / (0.985 * (b.arm + b.fore)), 1.0, 1.12)
+    let le = joint(sl, w, b.arm * kl, b.fore * kl, pole_l)
+    let line = w.sub(sl).unit()
+    let hx = line.cross(pole_l.mul(-1.0)).unit()
+    let fl = toon_hinge(le, w, hx)
+    let tip = fl.point(v(0.0, std.f32.min(b.fore * kl, w.sub(le).length()), 0.0))
+    let hl = wrist_put(fl, tip, al, -1.0)
+    if carry > 0.0 { hl = toon_between(hl, flat, carry, tip) }
+    out.push(bone(stern.add(chest.x.mul(0.02)), sl, chest.z))
+    out.push(toon_hinge(sl, le, hx))
+    out.push(fl)
+    out.push(hl)
+
+    // Legs.
+    for side in 0..2u64 {
+        let e: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let hip = pelvis.origin.sub(pelvis.x.mul(b.hip * e)).sub(pelvis.y.mul(0.02))
+        let f = toon_foot_at(k.steps.view_of(), side, t)
+        let heel = f.heel + toon_read(k.heels[side].view_of(), t) + spring * 20.0 * std.f32.max(-e * sway, 0.0)
+        let air = std.f32.max(toon_read(k.heels[4].view_of(), t), 0.0)
+        heel += 260.0 * std.f32.min(air, 0.16)
+        let way = yawed(s, f.turn)
+        let base = toon_mirrored(s, f.x, 0.0, f.z).add(v(0.0, FLOOR + 0.022 + f.high + air, 0.0))
+        let (toe, ankle) = toon_sole(b, base, way, heel)
+        // A leg that would be too short rises on its toes, then stretches.
+        let most = 0.985 * (b.thigh + b.shin)
+        let short = ankle.sub(hip).length() - most + 0.004
+        if short > 0.0 {
+            let (t2, a2) = toon_sole(b, base, way, heel + 48.0 * (1.0 - std.f32.exp(-9.0 * short)))
+            toe = t2
+            ankle = a2
+        }
+        let far2 = ankle.sub(hip).length()
+        let kk = std.f32.clamp(far2 / most, 1.0, 1.12)
+        let y = ankle.sub(hip).unit()
+        let ahead = way.add(pelvis.z.mul(0.35)).unit()
+        ahead = ahead.sub(y.mul(ahead.dot(y))).unit()
+        let open = toon_read(k.heels[2 + side].view_of(), t)
+        let right = v(-way.z, 0.0, way.x)
+        let bent = ahead.add(right.mul(e * std.f32.tan(rad(open)))).unit()
+        let knee = joint(hip, ankle, b.thigh * kk, b.shin * kk, bent)
+        out.push(bone(hip, knee, bent))
+        out.push(bone(knee, ankle, bent))
+        out.push(bone(ankle, toe, UP.add(way.mul(0.001))))
+        out.push(bone(toe, toe.add(way).add(UP.mul(if heel < 0.0 { std.f32.tan(rad(-heel)) } else { -0.004 * std.f32.max(air, 0.0) })), UP))
+    }
+    ToonBody { bones: move out, racket, shoulder: sh, aimed: p, turn: top.x, missing: miss }
+}
+/// A bone of a hinged limb from `a` to `c`; `x` is the axis of the hinge.
+priv fn toon_hinge(a: bloodshot.V3, c: bloodshot.V3, x: bloodshot.V3) -> bloodshot.Transform3D {
+    let y = c.sub(a).unit()
+    let x1 = x.sub(y.mul(x.dot(y))).unit()
+    bloodshot.Transform3D { x: x1, y, z: x1.cross(y), origin: a }
+}
+/// Ball of the foot and ankle for a raised heel; below 0 the foot stands on its heel.
+priv fn toon_sole(b: Build, base: bloodshot.V3, way: bloodshot.V3, heel: f32) -> (bloodshot.V3, bloodshot.V3) {
+    let c = std.f32.cos(rad(heel))
+    let s = std.f32.sin(rad(heel))
+    let toe = base.add(UP.mul((b.ball + 0.05) * std.f32.max(-s, 0.0)))
+    let high = b.ankle - 0.022
+    (toe, toe.add(way.mul(high * s - b.ball * c)).add(UP.mul(high * c + b.ball * s)))
+}
+@derive(Copy)
+priv struct ToonPrint { x: f32, z: f32, turn: f32, high: f32, heel: f32 }
+/// The foot between its steps: it peels off the heel, swings in an arc, lands on the heel and rolls down.
+priv fn toon_foot_at(steps: [f32], side: u64, t: f32) -> ToonPrint {
+    let was = ToonPrint { x: 0.0, z: 0.0, turn: 0.0, high: 0.0, heel: 0.0 }
+    let seen = false
+    for i in 0..steps.len / 9 {
+        let j = i * 9
+        if steps[j + 2].to_u64() != side { continue }
+        let t0 = steps[j]
+        let t1 = steps[j + 1]
+        let to = ToonPrint { x: steps[j + 3], z: steps[j + 4], turn: steps[j + 5], high: 0.0, heel: 0.0 }
+        let peel = steps[j + 7]
+        let land = steps[j + 8]
+        if !seen || t >= t1 {
+            was = ToonPrint { heel: if seen { -land * (1.0 - ease((t - t1) / 0.08)) } else { 0.0 }, ..to }
+            seen = true
+            continue
+        }
+        if t <= t0 {
+            was.heel += peel * ease(1.0 - (t0 - t) / 0.11)
+            return was
+        }
+        let u = (t - t0) / (t1 - t0)
+        let e = u * u * (3.0 - 2.0 * u)
+        let hop = std.f32.sin(std.f32.PI * u)
+        return ToonPrint {
+            x: glide1(was.x, to.x, e), z: glide1(was.z, to.z, e), turn: glide1(was.turn, to.turn, e)
+            high: steps[j + 6] * hop * (1.25 - 0.5 * u), heel: glide1(peel, -land, ease(u)) + 0.25 * peel * hop
+        }
+    }
+    was
+}
+
+/// The arm that meets the ball exactly: wrist and elbow are searched around the keyed pose until the blade has the wanted normal.
+priv fn toon_fixed(s: Side, b: Build, k: ToonScorePart, o: ToonWorld, h: ToonHit) -> ToonFix {
+    let f = toon_figure_at(s, b, k, [], o, [], h.t)
+    let a0 = toon_three(k.right, 3, h.t)
+    let pole0 = toon_beside(s, f.turn, toon_three(k.right, 6, h.t))
+    let x: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let best = 1.0e9f32
+    let step: f32 = 24.0
+    for _r in 0..60 {
+        let better = false
+        for i in 0..4 {
+            for d in [-1.0f32, 1.0] {
+                let y = x
+                y[i] += d * step
+                let a = a0.add(v(y[0], y[1], y[2]))
+                let over = std.f32.max(std.f32.abs(a.x) - 52.0, 0.0) + std.f32.max(std.f32.abs(a.y) - 24.0, 0.0) + std.f32.max(std.f32.abs(a.z) - 82.0, 0.0)
+                let (_, fore, miss, long) = toon_reach(f.shoulder, h.p, b, a, about(h.p.sub(f.shoulder), pole0, y[3]), 0.06)
+                let r = racket_in(wrist_set(fore, fore.point(v(0.0, long.fore, 0.0)), a))
+                let c = 400.0 * (1.0 - r.z.dot(h.n)) + 0.02 * over * over + 2000.0 * miss + 0.0006 * (y[0] * y[0] + y[1] * y[1] + y[2] * y[2] + y[3] * y[3])
+                if c < best - 0.00001 {
+                    best = c
+                    x = y
+                    better = true
+                }
+            }
+        }
+        if !better { step *= 0.6 }
+    }
+    ToonFix { t: h.t, before: h.before, after: h.after, p: h.p.sub(f.aimed), a: v(x[0], x[1], x[2]), pole: x[3] }
+}
+/// Bakes a part, 480 poses a second of film. `film` is false for the wait, whose clock is its own.
+priv fn toon_staged(who: u8, b: Build, score: ToonScore, o: ToonWorld, film: bool) -> Player {
+    let s = Side { f: if who == 1u8 { 1.0 } else { -1.0 } }
+    let k = toon_part_of(score)
+    let fixes: Vec<ToonFix> = []
+    for h in score.hits { fixes.push(toon_fixed(s, b, k, o, h)) }
+    let bones: Vec<bloodshot.Transform3D> = []
+    let racket: Vec<bloodshot.Transform3D> = []
+    for i in 0..((if film { FILM_S } else { BAKE_S }) * HZ).to_u64() + 2 {
+        let f = toon_figure_at(s, b, k, fixes.view_of(), o, score.hits.view_of(), i.to_f32() / HZ)
+        for q in f.bones { bones.push(q) }
+        racket.push(f.racket)
+    }
+    // The steps on the world's clock, for the sound of the shoes.
+    let feet: Vec<Feet> = []
+    for i in 0..score.steps.len() / 9 {
+        let t0 = score.steps[i * 9]
+        let t1 = score.steps[i * 9 + 1]
+        let r = toon_foot_at(score.steps.view_of(), 0u64, t1 + 0.001)
+        let l = toon_foot_at(score.steps.view_of(), 1u64, t1 + 0.001)
+        feet.push(Feet { from: if film && t0 > 0.0 { world(t0) } else { t0 }, to: if film && t1 > 0.0 { world(t1) } else { t1 }, left: v(s.f * l.x, FLOOR, s.f * l.z), right: v(s.f * r.x, FLOOR, s.f * r.z), yaw: 0.0 })
+    }
+    Player { side: s, build: b, bones: move bones, racket: move racket, feet: move feet, film }
+}
+
+/// The normals of the blade at the five contacts, away from the hitter's side, and the side that hits.
+priv const NORMALS: [[f32; 4]; 5] = [[0.82f32, 0.50, -0.27, 1.0], [-0.61, 0.79, -0.05, -1.0], [0.76, -0.47, -0.46, 1.0], [-0.76, -0.55, 0.35, 1.0], [0.70, -0.50, -0.52, 1.0]]
+priv const FADES: [[f32; 2]; 5] = [[0.20f32, 0.20], [0.26, 0.28], [0.14, 0.10], [0.14, 0.12], [0.14, 0.10]]
+priv fn toon_hits_of(rally: Rally, who: u8) -> Vec<ToonHit> {
+    let out: Vec<ToonHit> = []
+    let i: u64 = 0
+    for e in rally.events {
+        if e.by == 0u8 { continue }
+        let q = NORMALS[i]
+        let n = v(q[0], q[1], q[2]).unit()
+        if e.by == who { out.push(ToonHit { t: heard_at(e.w), p: ball_at(rally, e.w).sub(n.mul(DRAWN + 0.0066)), n: n.mul(q[3]), face: q[3], before: FADES[i][0], after: FADES[i][1] }) }
+        i += 1
+    }
+    out
+}
+
+/// One of the two players of the match.
+priv fn toon_act(who: u8, rally: Rally, b: Build) -> Player {
+    let ball: Vec<bloodshot.V3> = []
+    let rate: f32 = 960.0
+    let held: Vec<bloodshot.V3> = []
+    for i in 0..(FILM_S * rate).to_u64() + 2 {
+        let w = world(i.to_f32() / rate)
+        ball.push(ball_at(rally, w))
+        if w < TOSS_W + 0.4 { held.push(palm(w).add(v(0.0, 0.035, 0.0))) }
+    }
+    let o = ToonWorld { ball: move ball, held: move held, rate }
+    let score = if who == 1u8 { hero_score() } else { visitor_score() }
+    score.hits = toon_hits_of(rally, who)
+    toon_staged(who, b, score, o, true)
+}
+/// The same players before the match, on the clock of the dark scene; they end in the first pose of the match.
+priv fn toon_wait(who: u8, b: Build) -> Player {
+    let ball: Vec<bloodshot.V3> = []
+    let rate: f32 = 240.0
+    for i in 0..(BAKE_S * rate).to_u64() + 2 { ball.push(toon_ball(i.to_f32() / rate).sub(v(0.0, toon_hop(i.to_f32() / rate), 0.0))) }
+    toon_staged(who, b, if who == 1u8 { hero_wait() } else { visitor_wait() }, ToonWorld { held: ball.clone(), ball: move ball, rate }, false)
+}

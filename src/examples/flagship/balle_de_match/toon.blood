@@ -1,0 +1,363 @@
+/// The cartoon players. Their shapes are modelled in perso/*.py and read from assets/cartoon; this file bends them
+/// on the 21 bones of rig.blood and plays their faces: eyes, lids, brows and a drawn mouth.
+namespace bloodshot.balle_de_match
+
+priv const TOONS: str = "assets/cartoon"
+/// Rig bones, two forearm twists, then two bones for each of the four digits of the free hand.
+priv const TOON_BONES: u64 = 31
+priv const DIGIT: u64 = 23
+/// Root, direction and length of those finger bones in the frame of the open left hand.
+priv const DIGITS: [[f32; 7]; 8] = [
+    [-0.026, 0.022, 0.004, -0.6046, 0.7557, 0.2519, 0.036], [-0.0478, 0.0492, 0.0131, -0.3488, 0.9123, 0.2147, 0.030]
+    [-0.030, 0.088, -0.002, -0.1174, 0.9861, 0.1174, 0.038], [-0.0345, 0.1255, 0.0025, -0.0568, 0.9651, 0.2555, 0.036]
+    [-0.001, 0.094, -0.003, 0.0, 0.9899, 0.1414, 0.040], [-0.001, 0.1336, 0.0027, 0.0268, 0.9632, 0.2675, 0.038]
+    [0.027, 0.086, -0.002, 0.1462, 0.9745, 0.1705, 0.036], [0.0323, 0.1211, 0.0041, 0.0837, 0.9481, 0.3067, 0.033]
+]
+priv const EYE_AT: bloodshot.V3 = bloodshot.V3 { x: 0.0485, y: 0.121, z: 0.079 }
+priv const EYE_R: f32 = 0.0480
+
+/// A vertex the face moves: metres down with an open jaw, and its way with a smile, in the bind space.
+@derive(Copy)
+priv struct Pull { at: u64, jaw: f32, smile: bloodshot.V3 }
+priv struct ToonPart { dyn: bloodshot.DynamicMesh3D, rest: bloodshot.Mesh3D, skin: Skin, pulls: Vec<Pull> }
+priv struct Label { hide: ToonPart, map: bloodshot.Map3D, alpha: bloodshot.Map3D }
+priv struct Toon {
+    who: u8, bind: Vec<bloodshot.Transform3D>, cloth: ToonPart, skin: ToonPart, feet: ToonPart, labels: Vec<Label>
+    hair: bloodshot.MeshId, plus: bloodshot.MeshId, brow_l: bloodshot.MeshId, brow_r: bloodshot.MeshId
+    ball: bloodshot.MeshId, lid: bloodshot.MeshId, low: bloodshot.MeshId, spark: bloodshot.MeshId
+    mouth: bloodshot.DynamicMesh3D, my: f32, front: Vec<f32>
+}
+
+/// A face: jaw open, mouth wide, smile (below 0 a pout), round lips; brows up, brows angry (below 0 worried); upper lids up, lower lids up.
+@derive(Copy)
+priv struct Mien { open: f32 = 0.0, wide: f32 = 0.0, smile: f32 = 0.0, round: f32 = 0.0, brow: f32 = 0.0, angry: f32 = 0.0, lid: f32 = 0.0, low: f32 = 0.0, fist: f32 = 0.0 }
+
+// ---- Reading ----
+
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8u32) | (b[at + 2].to_u32() << 16u32) | (b[at + 3].to_u32() << 24u32) }
+priv fn real(b: [u8], at: u64) -> f32 { std.f32.from_bits(word(b, at)) }
+priv struct ToonShape { mesh: bloodshot.Mesh3D, paint: Vec<bloodshot.Paint3D>, skin: Skin, pulls: Vec<Pull> }
+priv fn shape_in(who: u8, name: str) -> ToonShape needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = slurp("$TOONS/${who}_$name.toon")?
+    let b = raw.view_of()
+    let n = word(b, 0).to_u64()
+    let m = word(b, 4).to_u64()
+    let mesh = bloodshot.Mesh3D {}
+    let paint: Vec<bloodshot.Paint3D> = []
+    let joint: Vec<u8> = []
+    let weight: Vec<f32> = []
+    let pulls: Vec<Pull> = []
+    mesh.positions.reserve(n); mesh.normals.reserve(n); mesh.uvs.reserve(n); mesh.indices.reserve(m); paint.reserve(n); weight.reserve(4 * n); joint.reserve(4 * n)
+    for i in 0..n {
+        let at = 8 + i * 76
+        let p = v(real(b, at), real(b, at + 4), real(b, at + 8))
+        mesh.positions.push(p)
+        mesh.normals.push(v(real(b, at + 12), real(b, at + 16), real(b, at + 20)))
+        mesh.uvs.push(bloodshot.UV3D { u: real(b, at + 24), v: real(b, at + 28) })
+        paint.push(bloodshot.Paint3D { tint: v(real(b, at + 32), real(b, at + 36), real(b, at + 40)), source: p })
+        for k in 0..4 { weight.push(real(b, at + 44 + 4 * k)) }
+        let pull = Pull { at: i, jaw: real(b, at + 60), smile: v(real(b, at + 64), real(b, at + 68), real(b, at + 72)) }
+        if pull.jaw > 0.00001 || pull.smile.length() > 0.00001 { pulls.push(pull) }
+    }
+    let j = 8 + n * 76
+    for i in 0..4 * n { joint.push(b[j + i]) }
+    for i in 0..m { mesh.indices.push(word(b, j + 4 * n + 4 * i)) }
+    ToonShape { mesh: move mesh, paint: move paint, skin: Skin { joint: move joint, weight: move weight }, pulls: move pulls }
+}
+priv fn hide_in(mut g: bloodshot.Geometry3D, who: u8, name: str) -> ToonPart needs { std.sys.Fs } fails { bloodshot.Error } {
+    let s = shape_in(who, name)?
+    let rest = s.mesh.clone()
+    let dyn = g.painted_dynamic_mesh(move s.mesh, s.paint.view_of(), true)?
+    ToonPart { dyn, rest: move rest, skin: move s.skin, pulls: move s.pulls }
+}
+priv fn solid(mut g: bloodshot.Geometry3D, who: u8, name: str) -> bloodshot.MeshId needs { std.sys.Fs } fails { bloodshot.Error } {
+    let s = shape_in(who, name)?
+    g.painted_mesh(move s.mesh, s.paint.view_of())?
+}
+priv fn label_in(mut g: bloodshot.Geometry3D, name: str, path: str) -> Label needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let d = bloodshot.decode_image_rgba(path)?
+    let w = d.width.to_u64()
+    let h = d.height.to_u64()
+    let ink: Vec<u8> = []
+    let cut: Vec<u8> = []
+    ink.reserve(w * h * 4); cut.reserve(w * h * 4)
+    for y in 0..h { for x in 0..w {
+        let i = (y * w + x) * 4
+        for k in 0..3 { ink.push(d.rgba[i + k]) }
+        ink.push(255u8)
+        for _k in 0..3 { cut.push(d.rgba[i + 3]) }
+        cut.push(255u8)
+    } }
+    Label { hide: hide_in(mut g, 1u8, name)?, map: g.image(d.width, d.height, ink.view_of())?, alpha: g.image(d.width, d.height, cut.view_of())? }
+}
+priv fn toon(mut g: bloodshot.Geometry3D, build: Build, who: u8) -> Toon needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let rig = bind_pose(build)
+    let bind = toon_bones(rig.view_of(), rig.view_of(), 0.0)
+    let raw = slurp("$TOONS/${who}_face.toon")?
+    let b = raw.view_of()
+    let front: Vec<f32> = []
+    for i in 0..(b.len / 4 - 1) { front.push(real(b, 4 * i + 4)) }
+    let labels: Vec<Label> = []
+    if who == 1u8 {
+        labels.push(label_in(mut g, "chest", "assets/club/logo-mark-cut.png")?)
+        labels.push(label_in(mut g, "short", "assets/club/logo-mark-cut.png")?)
+        labels.push(label_in(mut g, "back", "$TOONS/dos.png")?)
+    }
+    Toon {
+        who, bind: move bind, cloth: hide_in(mut g, who, "tissu")?, skin: hide_in(mut g, who, "peau")?, feet: hide_in(mut g, who, "pieds")?, labels: move labels
+        hair: solid(mut g, who, "hair")?, plus: solid(mut g, who, "plus")?, brow_l: solid(mut g, who, "browL")?, brow_r: solid(mut g, who, "browR")?
+        ball: solid(mut g, who, "oeil")?, lid: solid(mut g, who, "paupiere")?, low: solid(mut g, who, "dessous")?, spark: g.add(bloodshot.Mesh3D.icosphere(1.0, 3u32))
+        mouth: mouth_mesh(mut g)?, my: real(b, 0), front: move front
+    }
+}
+
+// ---- Bones ----
+
+priv fn turned_x(d: bloodshot.V3, a: f32) -> bloodshot.V3 { v(d.x, d.y * std.f32.cos(a) - d.z * std.f32.sin(a), d.z * std.f32.cos(a) + d.y * std.f32.sin(a)) }
+/// The rig, the twists of `with_twist`, and the free hand shut by `fist`, 0 to 1.
+priv fn toon_bones(pose: [bloodshot.Transform3D], rest: [bloodshot.Transform3D], fist: f32) -> Vec<bloodshot.Transform3D> {
+    let out = with_twist(pose, rest)
+    let hand = pose[HAND_L]
+    for d in 0..4 {
+        let root = v(DIGITS[2 * d][0], DIGITS[2 * d][1], DIGITS[2 * d][2])
+        for k in 0..2 {
+            let q = DIGITS[2 * d + k]
+            let dir = v(q[3], q[4], q[5])
+            let hint = v(1.0, 0.0, 0.0)
+            if d == 0 {
+                // The thumb folds across the fingers.
+                let goal = if k == 0 { v(-0.30, 0.52, 0.80).unit() } else { v(0.62, 0.45, 0.64).unit() }
+                let to = dir.lerp(goal, fist).unit()
+                hint = turned_by(dir, to, hint)
+                dir = to
+            } else {
+                dir = turned_x(dir, fist * (if k == 0 { 1.35 } else { 2.95 }))
+            }
+            let x = hint.sub(dir.mul(hint.dot(dir))).unit()
+            let f = bloodshot.Transform3D { x, y: dir, z: x.cross(dir), origin: root }
+            out.push(bloodshot.Transform3D { x: hand.vector(f.x), y: hand.vector(f.y), z: hand.vector(f.z), origin: hand.point(root) })
+            root = root.add(dir.mul(q[6]))
+        }
+    }
+    out
+}
+
+/// Squash and stretch about the feet, volume kept: `k` is the height, 1 at rest.
+@derive(Copy)
+priv struct Squash { k: f32, foot: bloodshot.V3 }
+priv fn squash_of(b: [bloodshot.Transform3D], k: f32) -> Squash { Squash { k, foot: v(b[PELVIS].origin.x, FLOOR, b[PELVIS].origin.z) } }
+priv fn Squash.dir(q: Squash, d: bloodshot.V3) -> bloodshot.V3 { let h = 1.0 / std.f32.sqrt(q.k); v(d.x * h, d.y * q.k, d.z * h) }
+priv fn Squash.at(q: Squash, p: bloodshot.V3) -> bloodshot.V3 { q.foot.add(q.dir(p.sub(q.foot))) }
+priv fn Squash.frame(q: Squash, t: bloodshot.Transform3D) -> bloodshot.Transform3D { bloodshot.Transform3D { x: q.dir(t.x), y: q.dir(t.y), z: q.dir(t.z), origin: q.at(t.origin) } }
+
+/// The skin of one part at one moment.
+priv fn worn(h: ToonPart, m: [Dual], f: Mien, q: Squash) -> Vec<bloodshot.PatchVertex> {
+    let out = if h.pulls.len() > 0 {
+        let bare = h.rest.clone()
+        for p in h.pulls { bare.positions[p.at] = bare.positions[p.at].add(v(0.0, -p.jaw * f.open, 0.0)).add(p.smile.mul(f.smile)) }
+        skinned(bare, h.skin, m)
+    } else { skinned(h.rest, h.skin, m) }
+    if q.k != 1.0 { for i in 0..out.len() { out[i].point = q.at(out[i].point) } }
+    out
+}
+
+// ---- Face ----
+
+priv const LIP_N: u64 = 33
+priv const SHEETS: [[f32; 3]; 3] = [[0.070, 0.006, 0.014], [0.965, 0.93, 0.86], [0.68, 0.085, 0.115]]
+priv const SHEET_K: [u64; 3] = [9, 5, 5]
+priv const TUBE: u64 = 8
+priv const LIPS: [f32; 3] = [0.155, 0.030, 0.020]
+/// Teeth, tongue, inside and rim of the mouth, as one mesh whose shape is drawn anew in each picture.
+priv fn mouth_mesh(mut g: bloodshot.Geometry3D) -> bloodshot.DynamicMesh3D fails { bloodshot.Error } {
+    let m = bloodshot.Mesh3D {}
+    let paint: Vec<bloodshot.Paint3D> = []
+    let base: u32 = 0u32
+    let n = LIP_N.to_u32()
+    for s in 0..3 {
+        let c = SHEETS[s]
+        for j in 0..SHEET_K[s] { for i in 0..LIP_N {
+            let p = v(0.001 * i.to_f32(), -0.001 * j.to_f32(), 0.0)
+            m.positions.push(p); m.normals.push(v(0.0, 0.0, 1.0)); m.uvs.push(bloodshot.UV3D { u: 0.0, v: 0.0 })
+            paint.push(bloodshot.Paint3D { tint: v(c[0], c[1], c[2]), source: p })
+        } }
+        for j in 0u32..(SHEET_K[s].to_u32() - 1u32) { for i in 0u32..(n - 1u32) {
+            let a = base + j * n + i
+            for k in [a, a + n, a + n + 1u32, a, a + n + 1u32, a + 1u32] { m.indices.push(k) }
+        } }
+        base += SHEET_K[s].to_u32() * n
+    }
+    let ring = 2u32 * n
+    let t = TUBE.to_u32()
+    for i in 0u32..ring { for j in 0u32..t {
+        let p = v(0.001 * i.to_f32(), 0.001 * j.to_f32(), 0.001)
+        m.positions.push(p); m.normals.push(v(0.0, 0.0, 1.0)); m.uvs.push(bloodshot.UV3D { u: 0.0, v: 0.0 })
+        paint.push(bloodshot.Paint3D { tint: v(LIPS[0], LIPS[1], LIPS[2]), source: p })
+        let a = base + i * t + j
+        let b = base + i * t + (j + 1u32) % t
+        let c = base + ((i + 1u32) % ring) * t + j
+        let d = base + ((i + 1u32) % ring) * t + (j + 1u32) % t
+        for k in [a, c, d, a, d, b] { m.indices.push(k) }
+    } }
+    g.painted_dynamic_mesh(move m, paint.view_of(), true)?
+}
+priv fn jaw_share(k: Toon, y: f32) -> f32 { step3(k.my + 0.002, k.my - 0.020, y) }
+/// Height of the face at a place of the open mouth.
+priv fn face_z(k: Toon, x: f32, y: f32, open: f32) -> f32 {
+    let r = y
+    for _i in 0..12 { r += 0.5 * (y + 0.034 * open * jaw_share(k, r) - r) }
+    let u = std.f32.clamp((x + 0.08) / 0.0025, 0.0, 63.99)
+    let w = std.f32.clamp((r + 0.10) / 0.0025, 0.0, 79.99)
+    let i = u.to_u64()
+    let j = w.to_u64()
+    let a = u - i.to_f32()
+    let b = w - j.to_f32()
+    let low = k.front[j * 65 + i] * (1.0 - a) + k.front[j * 65 + i + 1] * a
+    let high = k.front[(j + 1) * 65 + i] * (1.0 - a) + k.front[(j + 1) * 65 + i + 1] * a
+    low * (1.0 - b) + high * b
+}
+/// The mouth in the frame of the head. Same drawing as `mouth` in perso/heros.py.
+priv fn mouth_shape(k: Toon, f: Mien) -> Vec<bloodshot.PatchVertex> {
+    let out: Vec<bloodshot.PatchVertex> = []
+    let half = 0.034 * (1.0 + 0.30 * f.wide + 0.10 * f.smile - 0.42 * f.round)
+    let turn = 0.017 * f.smile
+    let xs: Vec<f32> = []
+    let up: Vec<f32> = []
+    let low: Vec<f32> = []
+    let thick: Vec<f32> = []
+    for i in 0..LIP_N {
+        let u = -1.0 + 2.0 * i.to_f32() / (LIP_N - 1).to_f32()
+        let a = std.f32.abs(u)
+        let arc = std.f32.sqrt(std.f32.max(1.0 - u * u, 0.0))
+        let base = k.my + turn * (std.f32.pow(a, 1.7) - 0.35)
+        xs.push(u * half)
+        up.push(base + f.open * 0.0075 * std.f32.pow(arc, 0.8))
+        low.push(base - f.open * (0.047 - 0.008 * f.round) * std.f32.pow(arc, 0.75) - 0.0002)
+        thick.push(0.35 + 0.65 * std.f32.min(1.0, (1.0 - a) * 6.0))
+    }
+    for s in 0..3 {
+        let lift: f32 = if s == 0 { 0.0011 } else if s == 1 { 0.0022 } else { 0.0018 }
+        for j in 0..SHEET_K[s] { for i in 0..LIP_N {
+            let gap = up[i] - low[i]
+            let u = -1.0 + 2.0 * i.to_f32() / (LIP_N - 1).to_f32()
+            let a = if s == 2 { low[i] + gap * 0.42 * std.f32.sqrt(std.f32.max(1.0 - (u / 0.72) * (u / 0.72), 0.0)) } else { up[i] }
+            let b = if s == 1 { up[i] - std.f32.min(gap * 0.42, 0.0135) } else { low[i] }
+            let y = a + (b - a) * j.to_f32() / (SHEET_K[s] - 1).to_f32()
+            out.push(bloodshot.PatchVertex { point: v(xs[i], y, face_z(k, xs[i], y, f.open) + lift), normal: v(6.0 * xs[i], 3.0 * (y - k.my), 1.0).unit() })
+        } }
+    }
+    let line: Vec<bloodshot.V3> = []
+    let fat: Vec<f32> = []
+    for i in 0..LIP_N { line.push(v(xs[i], up[i], face_z(k, xs[i], up[i], f.open) + 0.0008)); fat.push(thick[i]) }
+    for q in 0..LIP_N { let i = LIP_N - 1 - q; line.push(v(xs[i], low[i], face_z(k, xs[i], low[i], f.open) + 0.0008)); fat.push(thick[i]) }
+    let n = line.len()
+    for i in 0..n {
+        let d = line[(i + 2) % n].sub(line[(i + n - 2) % n]).unit()
+        let side = d.cross(v(0.0, 0.0, 1.0)).unit()
+        for j in 0..TUBE {
+            let a = std.f32.TAU * j.to_f32() / TUBE.to_f32()
+            let r = side.mul(std.f32.cos(a)).add(v(0.0, 0.0, 0.8 * std.f32.sin(a)))
+            out.push(bloodshot.PatchVertex { point: line[i].add(r.mul(0.0023 * fat[i])), normal: r.unit() })
+        }
+    }
+    out
+}
+priv fn placed_by(h: bloodshot.Transform3D, move p: Vec<bloodshot.PatchVertex>, q: Squash) -> Vec<bloodshot.PatchVertex> {
+    for i in 0..p.len() { p[i] = bloodshot.PatchVertex { point: q.at(h.point(p[i].point)), normal: h.vector(p[i].normal) } }
+    p
+}
+/// Yaw and pitch of both eyes towards `look`, in radians, eased into what big eyes can do.
+priv fn toon_aim(head: bloodshot.Transform3D, look: bloodshot.V3) -> (f32, f32) {
+    let d = local(head, look).sub(v(0.0, EYE_AT.y, EYE_AT.z))
+    (eased_in(std.f32.atan2(d.x, std.f32.max(d.z, 0.02)), -0.46, 0.46), eased_in(std.f32.atan2(d.y, std.f32.max(std.f32.hypot(d.x, d.z), 0.02)), -0.30, 0.30))
+}
+/// A drawn cheat: seen from the side, an eye slides towards the lens, so that its pupil never leaves the picture.
+priv fn cheated(head: bloodshot.Transform3D, lens: bloodshot.V3, side: f32, yaw: f32) -> f32 {
+    let d = local(head, lens).sub(v(0.0, EYE_AT.y, EYE_AT.z))
+    let seen = std.f32.atan2(d.x, d.z)
+    let to = if seen > 0.0 { 1.0 } else { -1.0 }
+    let much = ease((std.f32.abs(seen) - 0.45) / 0.75)
+    let want = if to * side > 0.0 { 0.66 } else { 0.30 }
+    if to * yaw >= want { yaw } else { yaw + 0.85 * much * (to * want - yaw) }
+}
+priv fn tipped(side: f32, a: f32, roll_deg: f32) -> bloodshot.Transform3D {
+    let t = side * rad(roll_deg)
+    let c = std.f32.cos(t)
+    let s = std.f32.sin(t)
+    let y = v(0.0, std.f32.cos(a), std.f32.sin(a))
+    let z = v(0.0, -std.f32.sin(a), std.f32.cos(a))
+    bloodshot.Transform3D { x: v(c, s, 0.0), y: v(-s * y.y, c * y.y, y.z), z: v(-s * z.y, c * z.y, z.z), origin: v(side * EYE_AT.x, EYE_AT.y, EYE_AT.z) }
+}
+priv fn eye_turn(side: f32, yaw: f32, tilt: f32) -> bloodshot.Transform3D {
+    let z = v(std.f32.sin(yaw) * std.f32.cos(tilt), std.f32.sin(tilt), std.f32.cos(yaw) * std.f32.cos(tilt))
+    let x = v(0.0, 1.0, 0.0).cross(z).unit()
+    bloodshot.Transform3D { x, y: z.cross(x), z, origin: v(side * EYE_AT.x, EYE_AT.y, EYE_AT.z) }
+}
+/// The white speck of a cartoon eye, up and to the side of the pupil.
+priv fn speck(side: f32, yaw: f32, tilt: f32, big: bool) -> bloodshot.Transform3D {
+    let e = eye_turn(side, yaw + (if big { 0.20 } else { -0.19 }), tilt + (if big { 0.20 } else { -0.20 }))
+    let r: f32 = if big { 0.0066 } else { 0.0030 }
+    bloodshot.Transform3D { x: e.x.mul(r), y: e.y.mul(r), z: e.z.mul(0.0012), origin: e.origin.add(e.z.mul(EYE_R)) }
+}
+priv fn brow_set(side: f32, f: Mien) -> bloodshot.Transform3D {
+    // Turned about the middle of the brow: angry brows fall towards the nose.
+    let t = side * 0.36 * f.angry
+    let c = std.f32.cos(t)
+    let s = std.f32.sin(t)
+    let m = v(side * 0.050, 0.180, 0.0)
+    let x = v(c, s, 0.0)
+    let y = v(-s, c, 0.0)
+    let up = 0.0110 * f.brow - 0.0060 * std.f32.max(f.angry, 0.0)
+    bloodshot.Transform3D { x, y, z: v(0.0, 0.0, 1.0), origin: m.sub(x.mul(m.x)).sub(y.mul(m.y)).add(v(0.0, up, 0.0010 + (if up > 0.0 { -0.20 * up } else { -0.10 * up }))) }
+}
+
+// ---- Placing ----
+
+priv fn toon_skin(k: Toon) -> bloodshot.Material3D {
+    let _ = k
+    bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.52, specular_weight: 0.55, subsurface: 0.0016, clearcoat: 0.10, coat_roughness: 0.35 }
+}
+priv fn toon_at(mut s: bloodshot.Scene3D, k: Toon, open: [bloodshot.Transform3D], close: [bloodshot.Transform3D], t0: u64, t1: u64, look: bloodshot.V3, look_b: bloodshot.V3, lens: bloodshot.V3, f0: Mien, f1: Mien, tall0: f32, tall1: f32) {
+    let q0 = squash_of(open, tall0)
+    let q1 = squash_of(close, tall1)
+    let bind = k.bind.view_of()
+    let m0 = motions(bind, toon_bones(open, bind, f0.fist).view_of())
+    let m1 = motions(bind, toon_bones(close, bind, f1.fist).view_of())
+    let id = bloodshot.Transform3D {}
+    let cloth = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.78, specular_weight: 0.35 }
+    s.dynamic_shutter_instance(k.cloth.dyn, Posed { open: worn(k.cloth, m0.view_of(), f0, q0), close: worn(k.cloth, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, cloth)
+    s.dynamic_shutter_instance(k.skin.dyn, Posed { open: worn(k.skin, m0.view_of(), f0, q0), close: worn(k.skin, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, toon_skin(k))
+    s.dynamic_shutter_instance(k.feet.dyn, Posed { open: worn(k.feet, m0.view_of(), f0, q0), close: worn(k.feet, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.42, clearcoat: 0.25, coat_roughness: 0.2 })
+    for l in k.labels {
+        s.dynamic_shutter_instance(l.hide.dyn, Posed { open: worn(l.hide, m0.view_of(), f0, q0), close: worn(l.hide, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), albedo_map: l.map, alpha_map: l.alpha, roughness: 0.6 })
+    }
+    let a = open[HEAD]
+    let b = close[HEAD]
+    s.dynamic_shutter_instance(k.mouth, Posed { open: placed_by(a, mouth_shape(k, f0), q0), close: placed_by(b, mouth_shape(k, f1), q1), t_open: t0 }, t0, t1, id, id, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.38, specular_weight: 0.5 })
+    let hair = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.46, specular_weight: 0.7 }
+    s.moving_instance(k.hair, q0.frame(a), q1.frame(b), hair.clone())
+    s.moving_instance(k.plus, q0.frame(a), q1.frame(b), hair.clone())
+    let (yaw0, up0) = toon_aim(a, look)
+    let (yaw1, up1) = toon_aim(b, look_b)
+    let put = fn_pair(a, b, q0, q1)
+    for side in [1.0f32, -1.0f32] {
+        let brow = if side > 0.0 { k.brow_l } else { k.brow_r }
+        let turn0 = cheated(a, lens, side, yaw0)
+        let turn1 = cheated(b, lens, side, yaw1)
+        s.moving_instance(brow, put.a(brow_set(side, f0)), put.b(brow_set(side, f1)), hair.clone())
+        s.moving_instance(k.ball, put.a(eye_turn(side, turn0, up0)), put.b(eye_turn(side, turn1, up1)), bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.25, clearcoat: 1.0, coat_roughness: 0.04 })
+        for big in [true, false] {
+            s.moving_instance(k.spark, put.a(speck(side, turn0, up0, big)), put.b(speck(side, turn1, up1, big)), bloodshot.Material3D { albedo: v(0.9, 0.9, 0.9), roughness: 0.4, emission: v(0.55, 0.57, 0.62) })
+        }
+        s.moving_instance(k.lid, put.a(tipped(side, -lid_up(f0, up0), 7.0 - 9.0 * f0.angry)), put.b(tipped(side, -lid_up(f1, up1), 7.0 - 9.0 * f1.angry)), toon_skin(k))
+        s.moving_instance(k.low, put.a(tipped(side, lid_low(f0, up0), 5.0)), put.b(tipped(side, lid_low(f1, up1), 5.0)), toon_skin(k))
+    }
+}
+/// How high the edge of the upper lid stands, and how low that of the lower one, in radians from straight ahead.
+priv fn lid_up(f: Mien, tilt: f32) -> f32 { std.f32.max(0.56 + 0.34 * f.lid - 0.16 * std.f32.max(f.angry, 0.0) + 0.75 * tilt, 0.34 + tilt) }
+priv fn lid_low(f: Mien, tilt: f32) -> f32 { 0.68 - 0.30 * f.low - 0.45 * tilt }
+@derive(Copy)
+priv struct Pair { a0: bloodshot.Transform3D, b0: bloodshot.Transform3D, q0: Squash, q1: Squash }
+priv fn fn_pair(a: bloodshot.Transform3D, b: bloodshot.Transform3D, q0: Squash, q1: Squash) -> Pair { Pair { a0: a, b0: b, q0, q1 } }
+priv fn Pair.a(p: Pair, t: bloodshot.Transform3D) -> bloodshot.Transform3D { p.q0.frame(p.a0.compose(t)) }
+priv fn Pair.b(p: Pair, t: bloodshot.Transform3D) -> bloodshot.Transform3D { p.q1.frame(p.b0.compose(t)) }

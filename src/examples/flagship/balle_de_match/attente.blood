@@ -37,7 +37,8 @@ priv fn toward(yaw: f32, pitch: f32) -> bloodshot.V3 {
 priv fn waiting_eyes(who: u8, u: f32) -> bloodshot.V3 {
     let hero = v(WAIT_HIPS.x + 0.06, WAIT_HIPS.y + 0.66, WAIT_HIPS.z)
     if who == 2u8 { return hero }
-    let d = toward(1.12 * hero_yaw(u + 0.10), hero_pitch(u + 0.10))
+    let (yaw, pitch) = toon_gaze(u)
+    let d = toward(yaw, pitch)
     hero.add(d.mul(4.0)).lerp(SEEN_AHEAD, ease((u - 7.9) / 0.7))
 }
 
@@ -51,31 +52,22 @@ priv fn waiting_lids(clock: f32) -> f32 {
 priv fn waiting_mouth(u: f32) -> f32 { 0.42 * ease((u - 2.94) / 0.10) * (1.0 - 0.45 * ease((u - 3.10) / 0.16)) * (1.0 - ease((u - 3.34) / 0.16)) }
 
 /// The ball on the hero's open left hand, which comes along when they walk.
-priv fn waiting_ball(u: f32) -> bloodshot.V3 {
-    let at = std.f32.clamp(u * 30.0, 0.0, 323.999)
-    let i = at.to_u64()
-    let f = at - i.to_f32()
-    let g = 1.0 - f
-    let w = [g * g * g / 6.0, (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0, (3.0 * f * f + 3.0 * f + 1.0 - 3.0 * f * f * f) / 6.0, f * f * f / 6.0]
-    let out = v(0.0, 0.0, 0.0)
-    for k in 0..4 { out = out.add(v(WAIT_BALL[i + k][0], WAIT_BALL[i + k][1], WAIT_BALL[i + k][2]).mul(w[k])) }
-    out
-}
+priv fn waiting_ball(u: f32) -> bloodshot.V3 { toon_ball(u) }
 
 /// One of the two players waiting, baked on the clock `u`. Works like the players of the match.
 /// `first` is the pose of the same player when the match begins: the hero settles into it.
-priv fn waiting(who: u8, b: Build, first: [bloodshot.Transform3D]) -> Player { taped_wait(who, b) }
+priv fn waiting(who: u8, b: Build, first: [bloodshot.Transform3D]) -> Player { toon_wait(who, b) }
 
 /// The rise, in film time. `shot` is the opening time of the exposure, as in `prologue_camera`.
 priv fn hero_shot(shot: f32, t: f32) -> bloodshot.Camera3D {
     let _ = shot
-    let high = row([[4.1f32, 0.07], [4.8, 0.36], [5.3, 0.78], [5.75, 1.02], [6.2, 1.25], [6.85, 1.505], [8.05, 1.530]], t)
+    let high = row([[4.1f32, 0.07], [4.8, 0.36], [5.3, 0.78], [5.75, 1.02], [6.2, 1.25], [6.85, 1.575], [8.05, 1.600]], t)
     let u = ui.clamp01((t - DARK_AT) / (DARK_OUT - DARK_AT))
     let off = row([[4.1f32, 1.02], [5.3, 1.00], [6.2, 0.86], [6.95, 0.58], [8.05, 0.50]], t)
     let hand = v(0.0, std.f32.sin(2.1 * t + 1.0), std.f32.sin(1.4 * t + 2.0)).mul(0.0025)
     let aim = v(WAIT_HIPS.x + 0.05, FLOOR + high, WAIT_HIPS.z + 0.05 - 0.05 * u)
     let eye = v(WAIT_HIPS.x + 0.05 + off, FLOOR + high + 0.10 - 0.20 * u, WAIT_HIPS.z + 0.34 - 0.20 * u)
-    bloodshot.Camera3D.photograph(eye.add(hand), aim, aim.sub(eye).length() - 0.05, 0.024, 0.034, 3.2)
+    bloodshot.Camera3D.photograph(eye.add(hand), aim, aim.sub(eye).length() - 0.05, 0.024, 0.034 - 0.0065 * ease((t - 5.9) / 0.9), 3.2)
 }
 
 /// Dusk on the hero, then the first panels. For the close shot only.

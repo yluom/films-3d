@@ -483,7 +483,10 @@ priv fn mended(home: bool, t_open: u64) -> bool {
 /// Steps a second of the cloth, and steps between the starts of two replays.
 priv const CLOTH_HZ: f32 = 60.0
 priv const SPAN: u64 = 24
-priv fn moment(p: Player, w0: f32, w1: f32, t_open: u64, t_close: u64) -> Moment {
+/// The cloth lives on the clock of the acting.
+priv fn moment(p: Player, world0: f32, world1: f32, t_open: u64, t_close: u64) -> Moment {
+    let w0 = acting(p, world0)
+    let w1 = acting(p, world1)
     let step = std.f32.max(w0, 0.0) * CLOTH_HZ + 0.0001
     let m = step.to_u64()
     let into = m % SPAN
@@ -492,13 +495,13 @@ priv fn moment(p: Player, w0: f32, w1: f32, t_open: u64, t_close: u64) -> Moment
     past.reserve(steps * BONES)
     for i in 0..steps {
         let w = (m.to_f32() + 1.0 - (steps - 1 - i).to_f32()) / CLOTH_HZ
-        for q in bones_at(p, std.f32.max(w, 0.0)) { past.push(q) }
+        for q in bones_on(p, std.f32.max(w, 0.0)) { past.push(q) }
     }
     let u0 = step - m.to_f32()
     let u1 = u0 + (w1 - w0) * CLOTH_HZ
     let x = (into.to_f32() + u0) / SPAN.to_f32()
     Moment {
-        open: bones_at(p, w0), close: bones_at(p, w1), back40: bones_at(p, std.f32.max(w0 - 0.04, 0.0)), back80: bones_at(p, std.f32.max(w0 - 0.08, 0.0)), t_open, t_close
+        open: bones_on(p, w0), close: bones_on(p, w1), back40: bones_on(p, std.f32.max(w0 - 0.04, 0.0)), back80: bones_on(p, std.f32.max(w0 - 0.08, 0.0)), t_open, t_close
         past: move past, late: SPAN, fresh: x * x * (3.0 - 2.0 * x), u0, u1
         counter: p.side.f < 0.0 && t_open > COUNTER_IN && t_open < COUNTER_OUT
         mend: mended(p.side.f > 0.0, t_open)
