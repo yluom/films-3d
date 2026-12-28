@@ -737,7 +737,7 @@ pub struct Mood {
     /// Works in progress: the club layout with the middle barriers and one table pushed aside.
     pub works: bool = false
     /// The white of the new panels that hangs in the hall, and the polish of the table top in its own shot.
-    pub white: f32 = 0.0, pub gloss: f32 = 0.0, pub sweep: f32 = 0.0
+    pub white: f32 = 0.0, pub gloss: f32 = 0.0, pub sweep: f32 = 0.0, pub names: f32 = 1.0, pub under: f32 = 1.0
     /// The flip board of the umpire shows the last point.
     pub won: bool = false
 }
@@ -798,7 +798,7 @@ pub fn place_set(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
     if mood.club { place_club(h, mut s, mood.works); return }
 
     s.instance(h.desk, still, paint(20u8, 20u8, 26u8, 0.45))
-    place_show_table(mut s, h.arena, mood.glow, mood.gloss, mood.sweep, h.blank, h.card)
+    place_show_table(mut s, h.arena, mood.glow, mood.names, mood.gloss, mood.sweep, h.blank, h.card)
     for t in spares() { if !(mood.stands && std.f32.abs(t.x) < 12.0 && t.z < 7.0) { place_table(mut s, h.table, bloodshot.Transform3D.at(v(t.x, 0.0, t.z)).yaw(t.turn), t.shade, false) } }
 
     for f in fences() {
@@ -852,7 +852,7 @@ pub fn place_lights(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
         s.spot(h.card, bloodshot.Spot3D { center: at(-0.6, 6.6, -5.4), aim: v(0.0, FLOOR + 1.0, 0.0), width: 0.6, height: 0.6, inner_deg: 24.0, outer_deg: 46.0 }
             .irradiance_at_aim(v(1.0, 0.72, 0.42).mul(5.0 * mood.court)))
     }
-    if !mood.club { show_table_lights(mut s, h.card, mood.glow) }
+    if !mood.club { show_table_lights(mut s, h.card, mood.glow * mood.under) }
     // Lamps that wash the gables, as the last pair of arches does.
     for e in [-1.0f32, 1.0] {
         let on = mood.hps * mood.bays[if e < 0.0 { 0 } else { 6 }]

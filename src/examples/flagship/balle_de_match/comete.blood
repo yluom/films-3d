@@ -138,7 +138,7 @@ priv fn stretched(pose: bloodshot.Transform3D, n: bloodshot.V3, k: f32) -> blood
 /// The ball grows a little where the lens is far, so that a phone shows it.
 priv fn ball_size(far: f32) -> f32 { 1.05 + 0.85 * ease((far - 0.9) / 2.6) }
 /// The winner is drawn bigger in its last view.
-priv fn hero_size(t: f32) -> f32 { if t >= CUT_WIDE { 1.50 } else { 1.0 } }
+priv fn hero_size(t: f32) -> f32 { if t >= CUT_WIDE { 1.50 + 0.65 * ease((t - 9.82) / 0.10) } else { 1.0 } }
 priv fn bent_ball(r: Rally, pose: bloodshot.Transform3D, t: f32, eye: bloodshot.V3) -> bloodshot.Transform3D {
     let far = pose.origin.distance(eye)
     let big = ball_size(far) * hero_size(t)
@@ -672,7 +672,9 @@ priv fn aura(p: Player, r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
 /// The ball of the match: placed, stretched and squashed. When it turns too far within the exposure its print stands still.
 priv fn show_ball(r: Rally, p: bloodshot.balle_de_match.props.Props, spin: bloodshot.balle_de_match.props.Spin, mut s: bloodshot.Scene3D, k: View) {
     let (w0, w1) = (world(k.t0), world(k.t1))
-    let (c0, c1) = (ball_at(r, w0), ball_at(r, w1))
+    let c0 = ball_at(r, w0)
+    // It passes the visitor's hand on its way to the lens: little blur there, so that it reads whole, in front of him.
+    let c1 = c0.lerp(ball_at(r, w1), 1.0 - 0.70 * (if k.t0 >= CUT_WIDE { ease((k.t0 - 9.82) / 0.10) } else { 0.0 }))
     let slow = k.t0 >= CUT_COMET && k.t0 < CUT_WIDE
     let first = k.t0 >= CUT_SPIN && k.t0 < CUT_COUNTER
     let a = if slow { rolling(c0, k.t0) } else if first { showing(c0, k.t0) } else { bloodshot.balle_de_match.props.ball_pose(spin, w0, c0) }
@@ -707,6 +709,6 @@ priv fn effects(r: Rally, one: Player, two: Player, fx: Fx, mut s: bloodshot.Sce
     }
     // From far the ball is small: the flame is fatter, and longer where the clock is slow, so that the eye finds it.
     let wide = t >= CUT_WIDE
-    flame(r, fx, mut s, k, if wide { 1.45 } else { 1.0 }, 0.0, if wide { 0.034 } else { 0.0 })
+    flame(r, fx, mut s, k, if wide { 1.45 * (1.0 - 0.5 * ease((t - 9.82) / 0.08)) } else { 1.0 }, 0.0, if wide { 0.034 } else { 0.0 })
     if wide { point_star(r, fx, mut s, k) }
 }

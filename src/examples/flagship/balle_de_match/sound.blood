@@ -26,11 +26,17 @@ priv const EYES: [f32; 3] = [8.10, 8.27, 8.32]
 priv const GLANCE: f32 = 8.19
 priv const EYES_ALL: f32 = 8.38
 /// Nothing at all from here to the hit, film seconds.
-priv const HUSH: f32 = 7.50
+priv const HUSH: f32 = bloodshot.salle_stj.film_at(bloodshot.salle_stj.BIG_HIT) - 0.30
 /// The free foot of the hero taps twice in the dark, scene seconds (`hero_wait` in toon_keys.blood).
 priv const TAPS: [f32; 2] = [4.32, 4.64]
 /// The show coming on, film seconds: white light, then the second accent.
-priv const SECOND: f32 = 9.0
+priv const SECOND: f32 = bloodshot.salle_stj.film_at(bloodshot.salle_stj.SHOW_ON)
+/// The switch in the picture flips this long after the hit; the two rackets touch, match seconds.
+priv const TOGGLE: f32 = 0.1167
+priv const TOGGLE_GAIN: f64 = 4.0
+priv const RACKETS: [f32; 2] = [12.54, 12.63]
+/// The buzz of the first picture is this far into its tape: the end of the film plays what comes just before it.
+priv const LOOP: f64 = 1.3
 /// The voice of the puzzled hero, scene seconds, and its level.
 priv const HUH_AT: f32 = 7.05
 priv const HUH: f64 = 0.50
@@ -295,10 +301,10 @@ priv struct Shelf { racket: audio.Buffer, table: audio.Buffer, dry: audio.Buffer
     huh: audio.Buffer, long_air: audio.Buffer, big_air: audio.Buffer, slow_air: audio.Buffer, thunder: audio.Buffer
     blast: audio.Buffer, long_blast: audio.Buffer, heart: audio.Buffer, climb: audio.Buffer, cymbal: audio.Buffer
     contactor: audio.Buffer, hum: audio.Buffer, jet: audio.Buffer, turbo: audio.Buffer, relaunch: audio.Buffer
-    buzz: audio.Buffer, pop: audio.Buffer, stray: audio.Buffer, breath: audio.Buffer, pulse: audio.Buffer, blink: audio.Buffer, blinks: audio.Buffer
+    buzz: audio.Buffer, pop: audio.Buffer, breath: audio.Buffer, pulse: audio.Buffer, blink: audio.Buffer, blinks: audio.Buffer
     switchboard: audio.Buffer, gasp: audio.Buffer, whoa: audio.Buffer, palm: audio.Buffer, dive: audio.Buffer, whirl: audio.Buffer
     charge: audio.Buffer, slam: audio.Buffer, slide: audio.Buffer, shout: audio.Buffer, spark: audio.Buffer
-    tinks: audio.Buffer, blackout: audio.Buffer, relit: audio.Buffer, snap: audio.Buffer }
+    tinks: audio.Buffer, blackout: audio.Buffer, relit: audio.Buffer, snap: audio.Buffer, claque: audio.Buffer, step: audio.Buffer }
 priv fn shelf() -> Shelf needs { std.sys.Fs, std.sys.Stdio } {
     Shelf {
         racket: tape("raquette"), table: tape("table"), dry: tape("sec"), breaker: tape("disjoncteur"), taiko: tape("taiko")
@@ -306,17 +312,17 @@ priv fn shelf() -> Shelf needs { std.sys.Fs, std.sys.Stdio } {
         huh: tape("huh"), long_air: tape("souffle-long"), big_air: tape("souffle-fort"), slow_air: tape("passe"), thunder: tape("tonnerre")
         blast: tape("boum"), long_blast: tape("boum-long"), heart: tape("coeur"), climb: tape("montee"), cymbal: tape("cymbale")
         contactor: tape("contacteur"), hum: tape("ronflement"), jet: tape("jet"), turbo: tape("turbo"), relaunch: tape("relance")
-        buzz: tape("gresillement"), pop: tape("pop"), stray: tape("bille"), breath: tape("souffle-nez"), pulse: tape("coeur-clair"), blink: tape("cligne"), blinks: tape("clignes")
+        buzz: tape("gresillement"), pop: tape("pop"), breath: tape("souffle-nez"), pulse: tape("coeur-clair"), blink: tape("cligne"), blinks: tape("clignes")
         switchboard: tape("bascule"), gasp: tape("stupeur"), whoa: tape("whoa"), palm: tape("paume"), dive: tape("plongeon"), whirl: tape("toupie")
         charge: tape("charge"), slam: tape("boulet"), slide: tape("glisse"), shout: tape("foule-cri"), spark: tape("etincelle")
-        tinks: tape("filament"), blackout: tape("coupure"), relit: tape("retour"), snap: tape("declic")
+        tinks: tape("filament"), blackout: tape("coupure"), relit: tape("retour"), snap: tape("declic"), claque: tape("claque"), step: tape("pas")
     }
 }
 /// Where the crowd gets up on its tape: three seconds of rise come before it.
 priv const ROAR_AT: f64 = 3.05
 
 /// The buses. `bed` is held under `hits`; `ball` stands in front of both.
-priv struct Desk { works: audio.sfx.Track, bed: audio.sfx.Track, hits: audio.sfx.Track, ball: audio.sfx.Track, people: audio.sfx.Track, voices: audio.sfx.Track, under_hits: Vec<Dip>, under_ball: Vec<Dip>, under_voice: Vec<Dip> }
+priv struct Desk { works: audio.sfx.Track, bed: audio.sfx.Track, hits: audio.sfx.Track, ball: audio.sfx.Track, people: audio.sfx.Track, voices: audio.sfx.Track, under_hits: Vec<Dip>, under_ball: Vec<Dip>, under_voice: Vec<Dip>, under_words: Vec<Dip> }
 
 /// A large hit: big drums, a recorded blast and struck metal. `w` is its weight, 1 for the big ones.
 priv fn impact(mut d: Desk, k: Shelf, t: f32, w: f64, pan: f32) {
@@ -346,7 +352,7 @@ priv fn seen(scene_s: f32) -> f32 { bloodshot.salle_stj.film_at(scene_s) }
 priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.Stdio } {
     // The sign. The lamp over it buzzes, strikes again, and pops.
     let neon = audio.sfx.Track.new(cue_ns(2.6), RATE)
-    play_tape(mut neon, k.buzz, 0.0, Reel { long: 2.5, up: 0.012, down: 0.1, pan: 0.15, gain: 1.75 })
+    play_tape(mut neon, k.buzz, 0.0, Reel { skip: LOOP, long: 2.5, up: 0.001, down: 0.1, pan: 0.15, gain: 1.90 })
     let level: Vec<[f32; 2]> = []
     for i in 0..16u64 {
         let from = i.to_f32() / 30.0
@@ -371,6 +377,8 @@ priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.
                 play_tape(mut d.works, k.contactor, t - 0.004, Reel { skip: (lamp % 4).to_f64(), long: 0.98, up: 0.002, down: 0.35, speed: 1.06 - 0.035 * n, pan, gain: CLUNK * (0.85 + 0.04 * n) })
                 play_tape(mut d.works, k.breaker, t - BREAK_LAG[lamp * 3 % 4], Reel { skip: 0.5 * (lamp * 3 % 4).to_f64(), long: 0.40, up: 0.0004, down: 0.2, speed: 1.0 - 0.03 * n, pan, gain: 0.38 + 0.04 * n })
                 play_tape(mut d.works, k.hum, 0.0, Reel { long: t.to_f64() + 0.34, up: 0.6, down: 0.36, pan: 0.6 * pan, gain: HUM / LAMPS })
+                // The snap of it that a telephone can play.
+                play_tape(mut d.works, k.claque, t - 0.001, Reel { skip: 0.40 * n, long: 0.34, up: 0.0004, down: 0.15, pan, gain: 0.50 })
                 // Its filaments cool: a tiny tink or two, once the switch has rung.
                 play_tape(mut d.works, k.tinks, t + 0.085 + 0.012 * (lamp * 3 % 4).to_f32(), Reel { skip: 0.30 * n, long: 0.24, up: 0.0004, down: 0.06, pan, gain: 0.085 })
                 lamp += 1
@@ -380,16 +388,15 @@ priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.
     }
 
     // The dark. The first drums of the score have come in under the lamps; their accent falls on the cut. A foot that taps,
-    // a ball that nobody sees, a heart, and a breath that stops.
+    // one heartbeat, and a breath that stops.
     let dark = seen(bloodshot.salle_stj.CUT_HERO)
     let clac = seen(FACE_LIT)
-    score(mut d, "m-sombre", dark - 2.0, Reel { long: 3.80, up: 1.4, down: 0.35, gain: 0.95 })
+    score(mut d, "m-sombre", dark - 2.0, Reel { long: (clac - dark).to_f64() + 1.70, up: 1.4, down: 0.35, gain: 0.95 })
     for i in 0..2u64 {
         d.works.strike(cue_ns(seen(TAPS[i])), .Wood, 270.0, 70.0, 0.7, 0.0, 0.55)
-        play_tape(mut d.works, k.soles, seen(TAPS[i]), Reel { skip: 1.5, long: 0.06, up: 0.001, down: 0.05, speed: 0.55, gain: 0.50 })
+        play_tape(mut d.works, k.step, seen(TAPS[i]), Reel { skip: 0.30 * i.to_f64(), long: 0.19, up: 0.0004, down: 0.05, gain: 0.80 })
     }
-    play_tape(mut d.works, k.stray, dark + 0.52, Reel { long: 1.50, up: 0.001, down: 0.30, gain: 0.60 })
-    for i in 0..3u64 { play_tape(mut d.works, k.pulse, [4.30f32, 4.86, 5.42][i], Reel { long: 0.70, up: 0.001, down: 0.2, gain: 0.50 + 0.10 * i.to_f64() }) }
+    play_tape(mut d.works, k.pulse, clac - 0.90, Reel { long: 0.70, up: 0.001, down: 0.2, gain: 0.70 })
     play_tape(mut d.works, k.breath, clac - 0.64, Reel { long: 0.56, up: 0.05, down: 0.05, gain: 0.32 })
 
     // Clac: one dry switch, and the hall answers. He does not understand. It stays well under the hit to come.
@@ -413,6 +420,8 @@ priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.
     impact(mut d, k, open, 1.40, 0.0)
     play_tape(mut d.works, k.switchboard, open, Reel { long: 1.85, up: 0.0004, down: 0.5, gain: 0.88 })
     play_tape(mut d.hits, k.slam, open, Reel { long: 1.2, up: 0.0004, down: 0.6, speed: 0.92, gain: 1.15 })
+    // Three pictures later the switch in the picture flips.
+    play_tape(mut d.hits, k.breaker, open + TOGGLE - BREAK_LAG[0], Reel { long: 0.16, up: 0.0004, down: 0.10, speed: 1.35, gain: TOGGLE_GAIN })
     accent(mut d, "m-coup", open, (SECOND - open).to_f64() + 0.06, 0.16, 1.15)
     // The second accent: the show starts, and the hall gets to its feet.
     impact(mut d, k, SECOND, 1.0, 0.0)
@@ -475,7 +484,7 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     let k = shelf()
     let whole = offset + FILM_S
     let len = cue_ns(whole)
-    let d = Desk { works: audio.sfx.Track.new(len, RATE), bed: audio.sfx.Track.new(len, RATE), hits: audio.sfx.Track.new(len, RATE), ball: audio.sfx.Track.new(len, RATE), people: audio.sfx.Track.new(len, RATE), voices: audio.sfx.Track.new(len, RATE), under_hits: [], under_ball: [], under_voice: [] }
+    let d = Desk { works: audio.sfx.Track.new(len, RATE), bed: audio.sfx.Track.new(len, RATE), hits: audio.sfx.Track.new(len, RATE), ball: audio.sfx.Track.new(len, RATE), people: audio.sfx.Track.new(len, RATE), voices: audio.sfx.Track.new(len, RATE), under_hits: [], under_ball: [], under_voice: [], under_words: [] }
 
     // The strokes, in film seconds, and the last ball on the table.
     let serve: f32 = -1.0
@@ -586,16 +595,21 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     play_tape(mut d.voices, k.shout, tcho - 0.05, Reel { long: 1.48, up: 0.001, down: 0.3, gain: if alone { 0.66 } else { 0.34 } })
     if !alone { play_tape(mut d.voices, club, tcho, Reel { long: 1.6, up: 0.001, down: 0.15, gain: 0.95 }) }
     d.under_voice.push(Dip { t: tcho, long: 0.86, to: 0.56, lead: 0.07 })
+    // Four decibels further down for a tenth of a second before each accent, and through its first instant.
+    for a in [tcho, tcho + 0.36] { d.under_voice.push(Dip { t: a - 0.10, long: 0.125, to: 0.35, lead: 0.02 }) }
+    // The last words get a breath of their own.
+    d.under_words.push(Dip { t: offset + SHINE - 0.20, long: 0.195, to: 0.22, lead: 0.03 })
 
     // The last bars of the score, up to their final chord on the logo; it dies away by itself, and the light sparkles once.
     score(mut d, "m-fin", logo - 1.07, Reel { long: (whole - logo).to_f64() + 1.07, up: 0.22, down: 0.6, gain: 1.20 })
     swell_to(mut d, k, logo, 1.0, 0.6)
     impact(mut d, k, logo, 1.20, 0.0)
     play_tape(mut d.hits, k.slam, logo, Reel { long: 1.0, up: 0.0004, down: 0.6, speed: 0.92, gain: 0.55 })
-    play_tape(mut d.works, k.snap, offset + SHINE, Reel { long: 0.75, up: 0.0004, down: 0.3, gain: 0.55 })
+    play_tape(mut d.works, k.snap, offset + SHINE, Reel { long: 1.5, up: 0.0004, down: 0.6, gain: 1.25 })
+    for i in 0..2u64 { play_tape(mut d.works, k.racket, offset + RACKETS[i] - 0.002, Reel { skip: 0.25 * (1 + 2 * i).to_f64(), long: 0.10, up: 0.0004, down: 0.05, speed: 0.80 + 0.08 * i.to_f64(), pan: 0.1, gain: 0.34 - 0.10 * i.to_f64() }) }
     play_tape(mut d.works, k.spark, offset + SHINE, Reel { long: 1.45, up: 0.0005, down: 0.3, gain: 0.46 })
     for i in 0..2u64 {
-        let g = [1.0f64, 0.55][i]
+        let g = [1.0f64, 0.35][i]
         play_tape(mut d.works, k.table, offset + LOGO_BALL[i] - 0.003, Reel { skip: 0.5 * i.to_f64(), long: 0.12, up: 0.0004, down: 0.06, speed: 1.05, pan: 0.2, gain: 1.05 * g })
         play_tape(mut d.works, k.dry, offset + LOGO_BALL[i] - 0.003, Reel { skip: 0.5 * i.to_f64(), long: 0.10, up: 0.0004, down: 0.05, speed: 1.0, pan: 0.2, gain: 0.55 * g })
         play_tape(mut d.works, k.spark, offset + GLINTS[i], Reel { skip: 0.18, long: 0.75, up: 0.02, down: 0.3, speed: 1.12, pan: -0.2, gain: 0.16 })
@@ -604,11 +618,12 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     if show { d.under_voice.push(Dip { t: seen(HUH_AT), long: 0.40, to: 0.45, lead: 0.05 }) }
 
     // --- The people. A whisper in the black, a gasp under the light, then on their feet; hushed for the serve; up on the point.
-    let first: f32 = if show { 6.95 } else { 0.0 }
+    let black = if show { seen(bloodshot.salle_stj.CUT_BACK) } else { 0.0 }
+    let first: f32 = black + 0.05
     let stand = audio.sfx.Track.new(len, RATE)
     play_tape(mut stand, k.murmur, first, Reel { long: (win + 0.3 - first).to_f64(), up: 0.05, down: 0.3, gain: 0.55 })
     let calm: [[f32; 2]; 14] = [
-        [7.05, if show { 0.0 } else { 0.4 }], [7.42, 0.30], [HUSH, 0.0], [8.10, 0.3], [SECOND, 1.0], [10.10, 0.9], [10.35, 0.5], [offset - 0.4, 1.0], [offset + 0.6, 0.34], [serve - 0.6, 0.26]
+        [black + 0.15, if show { 0.0 } else { 0.4 }], [HUSH - 0.08, 0.30], [HUSH, 0.0], [HUSH + 0.60, 0.3], [SECOND, 1.0], [SECOND + 1.10, 0.9], [SECOND + 1.35, 0.5], [offset - 0.4, 1.0], [offset + 0.6, 0.34], [serve - 0.6, 0.26]
         [serve + 0.3, 0.60], [win - 0.9, 1.0], [win - 0.07, 1.2], [win, 0.0]
     ]
     ride_track(mut stand, calm)
@@ -655,6 +670,9 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     make_room(mut d.works, d.under_ball.view_of())
     make_room(mut d.people, d.under_ball.view_of())
     make_room(mut d.hits, d.under_ball.view_of())
+    make_room(mut d.bed, d.under_words.view_of())
+    make_room(mut d.hits, d.under_words.view_of())
+    make_room(mut d.people, d.under_words.view_of())
     make_room(mut d.bed, d.under_voice.view_of())
     make_room(mut d.hits, d.under_voice.view_of())
     make_room(mut d.people, d.under_voice.view_of())
@@ -674,6 +692,13 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     }
     silent.push(Shut { from: logo - 0.050, to: logo - 0.004, fall: 0.045, left: 0.6 })
     let desk = shutter(d.bed.samples.len() / 96 + 2, silent.view_of())
+    // The film loops on a telephone: the hum of the last panels opens into the buzz of the first picture, on the same tape.
+    let hum = audio.sfx.Track.new(len, RATE)
+    if show {
+        play_tape(mut hum, k.buzz, whole - 0.90, Reel { skip: LOOP - 0.90, long: 0.90, up: 0.90, down: 0.002, pan: 0.15, gain: 0.75 })
+        muffle(mut hum, [[whole - 0.90, std.f32.ln(500.0)], [whole - 0.02, open_ln]])
+        voice(mut hum, 60.0, 1500.0, 1.3)
+    }
     let breath: [f64; 2] = [0.0, 0.0]
     let out = audio.sfx.Track.new(len, RATE)
     // Little above 14 kHz: AAC encoders overshoot on it, and no phone plays it.
@@ -681,28 +706,24 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     let above: [audio.sfx.Biquad; 4] = [audio.sfx.biquad_highpass(48000.0, 14000.0, 0.7071); 4]
     let around: [audio.sfx.Biquad; 4] = [audio.sfx.biquad_bandpass(48000.0, 14000.0, 0.7071); 4]
     let edge: [audio.sfx.Biquad; 2] = [audio.sfx.biquad_bandpass(48000.0, 3900.0, 0.70); 2]
+    // Everything but that hum closes over the last half second.
+    let n_all = out.samples.len() / 2
+    let tail: f32 = 24000.0
     for i in 0..out.samples.len() {
         // A hall is never digitally silent: a breath of air runs under everything.
         breath[i % 2] += 0.18 * (out.white_noise() - breath[i % 2])
         let x = MIX[0] * d.works.samples[i] + MIX[1] * d.bed.samples[i] + MIX[2] * d.hits.samples[i] + MIX[3] * d.ball.samples[i] + MIX[4] * d.people.samples[i] + d.voices.samples[i]
         let ms = i / 96
         let u = (i / 2 % 48).to_f32() / 48.0
-        let y = (x * (desk[ms] * (1.0 - u) + desk[ms + 1] * u)).to_f64() + 0.0022 * breath[i % 2]
+        let left_over = (n_all - 1 - i / 2).to_f32() / tail
+        let close = if left_over < 1.0 { 0.5 - 0.5 * std.f32.cos(std.f32.PI * left_over) } else { 1.0 }
+        let y = (x * close * (desk[ms] * (1.0 - u) + desk[ms + 1] * u) + MIX[0] * hum.samples[i]).to_f64() + 0.0022 * breath[i % 2]
         let z = std.f64.tanh(0.9 * y + 0.10 * edge[i % 2].step(y))
         for p in 0..2u64 {
             let j = 2 * p + i % 2
             z = z - above[j].step(z) - around[j].step(z)
         }
         out.samples[i] = z.to_f32()
-    }
-    // Close the last moments so the file ends on silence.
-    let n_all = out.samples.len() / 2
-    let tail: u64 = 24000
-    for i in 0..tail {
-        let g = 0.5 - 0.5 * std.f32.cos(std.f32.PI * i.to_f32() / tail.to_f32())
-        let j = 2 * (n_all - 1 - i)
-        out.samples[j] *= g
-        out.samples[j + 1] *= g
     }
     out.master_clean(-14.0, -3.2)
 }

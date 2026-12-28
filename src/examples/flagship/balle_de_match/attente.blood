@@ -81,10 +81,17 @@ priv fn hero_lights(mut s: bloodshot.Scene3D, card: bloodshot.MeshId, t: f32) {
     let chest = v(WAIT_HIPS.x, FLOOR + 1.50, WAIT_HIPS.z)
     let feet = v(WAIT_HIPS.x, FLOOR + 0.42, WAIT_HIPS.z)
     // Two edges from behind. The low lamps graze the floor and leave it black.
-    s.project(card, bloodshot.Spot3D { center: v(-4.3, FLOOR + 1.9, -2.6), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(7.5)))
-    s.project(card, bloodshot.Spot3D { center: v(-4.7, FLOOR + 1.7, 1.2), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(5.2)))
-    s.project(card, bloodshot.Spot3D { center: v(-4.2, FLOOR + 0.16, -2.6), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(1.1)))
-    s.project(card, bloodshot.Spot3D { center: v(-4.6, FLOOR + 0.16, 1.0), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(0.75)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.3, FLOOR + 1.9, -2.6), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(15.0)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.7, FLOOR + 1.7, 1.2), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(10.5)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.2, FLOOR + 0.16, -2.6), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(2.2)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.6, FLOOR + 0.16, 1.0), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(1.5)))
+    // A pale halo on the floor, only round his feet: two low lamps that look down. The rest of the floor stays off.
+    let gone = 1.0 - ease((t - 5.6) / 0.6)
+    if gone > 0.0 { for e in [-1.0f32, 1.0] {
+        s.project(card, bloodshot.Spot3D { center: v(WAIT_HIPS.x - 0.15, FLOOR + 0.62, WAIT_HIPS.z + 0.72 * e), aim: v(WAIT_HIPS.x + 0.10, FLOOR, WAIT_HIPS.z + 0.10 * e), width: 0.25, height: 0.25, inner_deg: 1.0, outer_deg: 30.0, scatter: 0.0 }.irradiance_at_aim(v(0.42, 0.62, 1.05).mul(0.34 * gone)))
+    } }
+    // Then a breath of cool light from the lens: his worried face can be guessed before the clac.
+    if t >= 6.2 && t < FACE_LIT { s.project(card, bloodshot.Spot3D { center: v(WAIT_HIPS.x + 1.3, FLOOR + 1.95, WAIT_HIPS.z + 0.75), aim: v(WAIT_HIPS.x, FLOOR + 1.62, WAIT_HIPS.z), width: 0.7, height: 0.7, inner_deg: 9.0, outer_deg: 22.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.50, 1.0).mul(0.55 * ease((t - 6.2) / 0.35)))) }
     // A blue breath in the haze behind him: the shape reads on a phone. It dies on the clac.
     let mist = 1.0 - 0.85 * ease((t - FACE_LIT) / 0.05)
     for e in [-1.0f32, 1.0] {

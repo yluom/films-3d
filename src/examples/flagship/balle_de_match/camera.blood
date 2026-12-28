@@ -153,7 +153,7 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
         let i = (t * HZ).to_u64()
         let ball = v(p.ball[i].x, p.ball[i].y, p.ball[i].z)
         // It stays beside the ball, where a topspin reads best, and drifts a little to the front.
-        let a = 1.36 - 0.46 * k
+        let a = 1.36 - 0.30 * k - 0.62 * u * u * u // At the end it faces the ball: the next shot sees it come from the other side.
         let far = 0.46 - 0.14 * k
         let eye = ball.add(v(far * std.f32.cos(a), 0.05 - 0.02 * k, far * std.f32.sin(a)))
         return lens(eye, ball.add(v(-0.050 + 0.02 * k, 0.006, 0.0)), ball, 44.0, 6.3, -7.0 + 11.0 * k)
