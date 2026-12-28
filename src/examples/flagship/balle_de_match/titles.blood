@@ -253,7 +253,7 @@ priv fn glint(mut stage: bloodshot.Stage, x: f32, y: f32, size: f32) {
     }
 }
 priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
-    let dim = out(t, LOGO_IN, 0.7)
+    let dim = out(t, LOGO_IN, 0.7) * (1.0 - 0.72 * bloodshot.salle_stj.shine(t)) // The panels come through on "Ça brille !".
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { opacity: dim })
     // Night falls on the roof alone, in thin steps: the public, the players and the table keep their light under the logo.
     for i in 0..52 {

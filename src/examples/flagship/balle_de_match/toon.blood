@@ -347,7 +347,7 @@ priv fn toon_at(mut s: bloodshot.Scene3D, k: Toon, open: [bloodshot.Transform3D]
         s.moving_instance(brow, put.a(brow_set(side, f0)), put.b(brow_set(side, f1)), hair.clone())
         s.moving_instance(k.ball, put.a(eye_turn(side, turn0, up0)), put.b(eye_turn(side, turn1, up1)), bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.25, clearcoat: 1.0, coat_roughness: 0.04 })
         for big in [true, false] {
-            s.moving_instance(k.spark, put.a(speck(side, turn0, up0, big)), put.b(speck(side, turn1, up1, big)), bloodshot.Material3D { albedo: v(0.9, 0.9, 0.9), roughness: 0.4, emission: v(0.55, 0.57, 0.62) })
+            s.moving_instance(k.spark, put.a(speck(side, turn0, up0, big)), put.b(speck(side, turn1, up1, big)), bloodshot.Material3D { albedo: v(0.9, 0.9, 0.9).mul(gleam(t0)), roughness: 0.4, emission: v(0.55, 0.57, 0.62).mul(gleam(t0)) })
         }
         s.moving_instance(k.lid, put.a(tipped(side, -lid_up(f0, up0), 7.0 - 9.0 * f0.angry)), put.b(tipped(side, -lid_up(f1, up1), 7.0 - 9.0 * f1.angry)), toon_skin(k))
         s.moving_instance(k.low, put.a(tipped(side, lid_low(f0, up0), 5.0)), put.b(tipped(side, lid_low(f1, up1), 5.0)), toon_skin(k))

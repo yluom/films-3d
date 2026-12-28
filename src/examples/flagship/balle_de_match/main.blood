@@ -118,7 +118,7 @@ impl bloodshot.Painter for Court {
                 bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, 0.0, 0.0, waiting_ball(u0), waiting_ball(u0 + still))
             }
             if open {
-                if film_t < bloodshot.salle_stj.CUT_HPS { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d, r.card, film_t) }
+                if film_t < DARK_AT { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d, r.card, film_t) }
                 bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t, counted_at(r.rally))
                 return
             }
@@ -139,6 +139,7 @@ impl bloodshot.Painter for Court {
             if t < SERVE_OUT { bloodshot.salle_stj.eye_light(r.leds, mut stage.scene3d, bones_at(r.one.play, w0)[HEAD].origin, if t < CUT_SERVE { 7.5 } else { 5.0 }, true) }
             let view = view_from(phone(if t < SERVE_OUT { serve_shot(t, t) } else { match_shot(r.path, t, t) }, film_t), t, t + shutter)
             show_ball(r.rally, r.props, r.spin, mut stage.scene3d, view)
+            bloodshot.salle_stj.aura_light(r.leds, mut stage.scene3d, bones_at(r.one.play, w0)[CHEST].origin, lens, bloodshot.salle_stj.aura_level(t))
             aura(r.one.play, r.rally, r.fx, mut stage.scene3d, view)
             effects(r.rally, r.one.play, r.two.play, r.fx, mut stage.scene3d, view)
             bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t, counted_at(r.rally))

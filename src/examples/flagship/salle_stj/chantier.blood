@@ -115,6 +115,24 @@ priv fn sign_lamp(t: f32) -> f32 {
     let hiccup = if i == 41 { 0.55f32 } else if i == 42 { 0.85 } else { 1.0 }
     hiccup * (0.97 + 0.03 * std.f32.sin(41.0 * t) * std.f32.sin(7.3 * t))
 }
+/// The view of the club: a row of old bell lamps down each side of the hall, a pool of light under every pair. They go out from the far end, one pair a cue.
+priv fn old_lamps(c: Chantier, mut s: bloodshot.Scene3D, card: bloodshot.MeshId, t: f32) {
+    let big: f32 = 2.9
+    for i in 0u64..7 {
+        let off = CUES[6 - i].t
+        // Each one flares before it dies, and its glass stays warm for a moment.
+        let lit = hps_level(i, t) * tired(i, t) * (1.0 + 0.9 * strike(t, off - 0.07, 0.05) * if t < off { 1.0 } else { 0.0 })
+        let ember = if t < off { 0.0 } else { 0.10 * std.f32.exp(-(t - off) / 0.22) }
+        for e in [-1.0f32, 1.0] {
+            let p = at(-10.6 + 4.3 * i.to_f32(), 4.15, -0.6 + 4.3 * e)
+            let pose = bloodshot.Transform3D { x: v(big, 0.0, 0.0), y: v(0.0, big, 0.0), z: v(0.0, 0.0, big), origin: p.sub(lamp_over().mul(big)) }
+            s.instance(c.shade, pose, paint(62u8, 74u8, 66u8, 0.35))
+            s.instance(c.bulb, bloodshot.Transform3D { x: v(big, 0.0, 0.0), y: v(0.0, big, 0.0), z: v(0.0, 0.0, big), origin: p }, bloodshot.Material3D { emission: v(1.0, 0.50, 0.12).mul(0.03 + 6.0 * lit + ember), ..paint(90u8, 66u8, 44u8, 0.3) })
+            if lit < 0.004 { continue }
+            s.project(card, bloodshot.Spot3D { center: p.sub(v(0.0, 0.34, 0.0)), aim: v(p.x, FLOOR, p.z), width: 0.3, height: 0.3, inner_deg: 14.0, outer_deg: 30.0, scatter: 0.0 }.irradiance_at_aim(v(1.0, 0.58, 0.19).mul(6.0 * lit)))
+        }
+    }
+}
 /// Two of the old lamps are nearly gone, and all of them breathe a little.
 priv fn tired(i: u64, t: f32) -> f32 {
     let worn = [0.62f32, 1.10, 0.42, 1.00, 0.55, 1.10, 0.80][i]
@@ -287,6 +305,7 @@ priv fn notice_at() -> bloodshot.Transform3D { bloodshot.Transform3D.at(at(-4.75
 
 /// Place the works. They belong to the first shot only.
 pub fn place_chantier(c: Chantier, mut s: bloodshot.Scene3D, card: bloodshot.MeshId, t: f32) {
+    if t >= CUT_HPS { old_lamps(c, mut s, card, t); return }
     let on = sign_lamp(t)
     let hang = lamp_over()
     s.instance(c.shade, bloodshot.Transform3D {}, paint(62u8, 74u8, 66u8, 0.35))
@@ -386,7 +405,8 @@ priv fn breath(t: f32, at_s: f32) -> f32 {
 }
 
 /// The clock of the lights in the take of the hero: his seconds are those of the hit, but the show is already on.
-pub fn dazzle_clock(t: f32) -> f32 { SHOW_ON + 0.05 + 0.55 * (t - 8.85) }
+pub fn dazzle_clock(t: f32) -> f32 { DAZZLE_CLOCK + 0.28 * (t - 8.85) }
+priv const DAZZLE_CLOCK: f32 = 10.32
 /// The hero from the front and from below, chest up, with the new panels over his head. It is already framed for the phone.
 pub fn dazzle_camera(t: f32) -> bloodshot.Camera3D {
     let u = std.f32.clamp((t - 8.85) / 0.9, 0.0, 1.0)
@@ -419,14 +439,28 @@ pub fn prologue_leds(t: f32, solo: bool) -> LedState {
     }
 }
 /// The white light of the panels on the hall: all of it on the hit, then it leaves some room to the show.
-priv fn white_of(t: f32) -> f32 { if t < BIG_HIT - 0.005 { 0.0 } else if t >= CUT_TABLE && t < CUT_SHOW { 0.34 } else { 2.10 - 1.45 * ramp(SHOW_ON + 0.20, SHOW_ON + 0.60, t) } }
+priv fn white_of(t: f32) -> f32 { if t < BIG_HIT - 0.005 { 0.0 } else if t >= CUT_TABLE && t < CUT_SHOW { 0.34 } else if t < DAZZLE_CLOCK - 0.005 { 2.10 - 1.15 * ramp(SHOW_ON + 0.03, SHOW_ON + 0.16, t) } else { 1.65 } }
 
 /// Match seconds: the winner lands, then the close view of our player opens and gives way to the last wide view.
 pub const WINNER_LANDS: f32 = 9.63
 pub const JOY_IN: f32 = 10.20
 pub const JOY_OUT: f32 = 11.74
 /// Panels during the match, `t` in match seconds. The beams carry on from the prologue.
-pub fn match_leds(t: f32) -> LedState { LedState { white: 0.0, wash: 0.42, show: 1.0, sweep: t, dressed: true, key: 1.0, crowd: 1.0, joy: t - WINNER_LANDS, feet: t >= JOY_IN, solo: if t >= JOY_IN && t < JOY_OUT { 1.0 } else { 0.0 }, finale: ramp(JOY_OUT, JOY_OUT + 0.7, t) } }
+/// He sucks the light in while he loads the last shot: the hall falls to a third in five pictures. After the two flat pictures of
+/// the contact it is all back, a little too strong for three pictures. Match seconds.
+pub const SUCK_AT: f32 = 7.10
+pub const BACK_AT: f32 = 7.90
+pub fn sucked(t: f32) -> f32 {
+    if t < SUCK_AT || t >= BACK_AT + 0.24 { return 1.0 }
+    if t < BACK_AT - 0.006 { return 1.0 - 0.72 * ramp(SUCK_AT, SUCK_AT + 0.16, t) }
+    1.0 + 0.45 * (1.0 - ramp(BACK_AT + 0.09, BACK_AT + 0.22, t))
+}
+/// His own light meanwhile, 0 to 1: it swells up to the contact.
+pub fn aura_level(t: f32) -> f32 { if t < SUCK_AT || t >= BACK_AT - 0.006 { 0.0 } else { ramp(SUCK_AT, SUCK_AT + 0.16, t) * (0.45 + 0.55 * ramp(SUCK_AT, 7.83, t)) * (1.0 + 0.07 * std.f32.sin(47.0 * t)) } }
+/// "Ça brille !": on this word the panels come up to full once more, and stay there to the end. Match seconds.
+pub const SHINE_AT: f32 = 12.54
+pub fn shine(t: f32) -> f32 { ramp(SHINE_AT - 0.02, SHINE_AT + 0.05, t) }
+pub fn match_leds(t: f32) -> LedState { LedState { dim: sucked(t), stage: 1.0 - shine(t), clean: shine(t) * (1.0 + 0.5 * strike(t, SHINE_AT + 0.02, 0.12)), fan: 1.0 - 0.75 * shine(t), heads: 1.0 - 0.75 * shine(t), sides: 1.0 - shine(t), white: 0.0, wash: 0.17 * sucked(t) + 1.45 * shine(t), show: sucked(t), sweep: t, dressed: true, key: 1.0, crowd: 1.0, joy: t - WINNER_LANDS, feet: t >= JOY_IN, solo: if t >= JOY_IN && t < JOY_OUT { 1.0 } else { 0.0 }, finale: ramp(JOY_OUT, JOY_OUT + 0.7, t) } }
 
 /// Trace settings of the prologue: `trace()` with the show haze.
 pub fn prologue_trace(t: f32) -> bloodshot.Trace3D {
@@ -440,12 +474,12 @@ pub fn match_trace(t: f32) -> bloodshot.Trace3D { bloodshot.Trace3D { air: show_
 /// Hall lights at prologue time `t`: tired lamps, bays dying from the far end, dusk, then the court key on the table.
 pub fn prologue_mood(t: f32) -> Mood {
     let bays = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    if t < 5.0 { for i in 0..7 { let l = hps_level(i, t) * tired(i, t) * (if t < CUT_HPS { 0.45 + 0.35 * std.f32.min(sign_lamp(t), 1.0) } else { 1.0 }); bays[i] = if l < 0.002 { 0.0 } else { l } } }
+    if t < 5.0 { for i in 0..7 { let l = hps_level(i, t) * tired(i, t) * (if t < CUT_HPS { 0.45 + 0.35 * std.f32.min(sign_lamp(t), 1.0) } else { 0.62 }); bays[i] = if l < 0.002 { 0.0 } else { l } } }
     let court = if t < CUT_LED { 0.35 * (1.0 - ramp(2.7, 3.6, t)) } else { 0.0 }
     Mood { day: 0.0, hps: 1.0, bays, court, white: 0.9 * white_of(t), sweep: t - CUT_TABLE, gloss: if t >= CUT_TABLE && t < CUT_SHOW { 1.0 } else { 0.0 }, glow: if t < BIG_HIT - 0.005 { 0.0 } else { 0.45 + 0.55 * ramp(SHOW_ON, SHOW_ON + 0.25, t) + if t >= CUT_TABLE && t < CUT_SHOW { 0.55 * strike(t, CUT_TABLE, 0.25) + 0.20 * std.f32.sin(4.2 * (t - CUT_TABLE)) } else { 0.0 } }, dusk: if t >= CUT_BACK && t < BIG_HIT - 0.005 { BLACKOUT } else { blue_hour(t) }, club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
 }
 /// Hall lights of the match in the show look: no sodium, only a trace of dusk in the high windows.
-pub fn match_mood(t: f32) -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: 1.0, white: 0.30, won: t >= 9.9, dusk: 0.45, stands: true } }
+pub fn match_mood(t: f32) -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: (1.0 - 0.55 * shine(t)) * std.f32.min(sucked(t), 1.0), white: 0.10 * sucked(t) + 1.0 * shine(t), won: t >= 9.9, dusk: 0.45, stands: true } }
 
 /// Film grade at film time `t`: the show has denser colour than the working hall, and takes over at `CUT_BACK`.
 pub fn film_grade(t: f32) -> bloodshot.gpu.CinemaGrade {

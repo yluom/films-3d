@@ -549,10 +549,12 @@ priv fn fever(l: LedState) -> Fever {
     Fever { t, joy: -1.0, gaze: l.gaze, glow: night.mul(1.0 + 0.5 * l.accent) }
 }
 
+/// In the match the stands step back behind the players, and they follow the lamps when the hall dims.
+priv fn held(f: Fever, l: LedState) -> Fever { Fever { glow: f.glow.mul(l.dim * (1.0 - 0.35 * l.stage)), ..f } }
 /// The stands, everybody on them, the umpire, and the light that draws them.
 priv fn place_crowd(k: Crowd, mut s: bloodshot.Scene3D, l: LedState) {
     let still = bloodshot.Transform3D {}
-    let f = fever(l)
+    let f = held(fever(l), l)
     s.instance(k.stands, still, bloodshot.Material3D { emission: v(0.10, 0.02, 0.12).mul(f.glow.x), emissive_map: k.blank, ..paint(64u8, 28u8, 84u8, 0.7) })
     s.instance(k.chair, still, paint(46u8, 42u8, 60u8, 0.5))
     if l.crowd <= 0.0 { return }
