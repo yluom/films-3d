@@ -46,7 +46,7 @@ priv fn appear(a: Actor, r: Court, mut s: bloodshot.Scene3D, lens: bloodshot.V3,
     let who = if a.front_red { 1u8 } else { 2u8 }
     let eyes = v(0.0, EYE_AT.y, EYE_AT.z)
     let _ = joy
-    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, eyes_on(r.rally, who, w0, open[HEAD].point(eyes)), eyes_on(r.rally, who, w1, close[HEAD].point(eyes)), lens, mien(who, f0), mien(who, f1), squash_at(who, f0), squash_at(who, f1))
+    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, eyes_on(r.rally, who, w0, open[HEAD].point(eyes)), eyes_on(r.rally, who, w1, close[HEAD].point(eyes)), lens, mien(who, f0), mien(who, f1), squash_at(who, f0), squash_at(who, f1), sway_at(a.play, w0), sway_at(a.play, w1))
     bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(a.play, w0), racket_at(a.play, w1), a.front_red)
 }
 
@@ -56,7 +56,7 @@ priv fn wait_on(a: Actor, p: Player, who: u8, r: Court, mut s: bloodshot.Scene3D
     let f1 = DARK_AT + u1
     let open = bones_at(p, u0)
     let close = bones_at(p, u1)
-    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), waiting_eyes(who, u1), lens, mien(who, f0), mien(who, f1), squash_at(who, f0), squash_at(who, f1))
+    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), waiting_eyes(who, u1), lens, mien(who, f0), mien(who, f1), squash_at(who, f0), squash_at(who, f1), sway_at(p, u0), sway_at(p, u1))
     bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(p, u0), racket_at(p, u1), a.front_red)
 }
 impl bloodshot.Painter for Court {

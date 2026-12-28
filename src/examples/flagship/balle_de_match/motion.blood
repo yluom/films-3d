@@ -151,6 +151,7 @@ priv struct Grip { w: f32, p: bloodshot.V3, vel: bloodshot.V3, a: bloodshot.V3, 
 priv struct Feet { from: f32, to: f32, left: bloodshot.V3, right: bloodshot.V3, yaw: f32 }
 
 priv struct Player { side: Side, build: Build, bones: Vec<bloodshot.Transform3D>, racket: Vec<bloodshot.Transform3D>, feet: Vec<Feet>
+    hair: Vec<bloodshot.V3> = [] // How the hair leans off the head, see `toon_hair`.
     film: bool = false // Baked on the film's clock, so that slow motion of the ball does not freeze the acting.
 }
 
@@ -378,7 +379,11 @@ priv fn inside(sh: bloodshot.V3, g: Grip, b: Build, pole: bloodshot.V3, front: b
 priv const SEEN_AHEAD: bloodshot.V3 = bloodshot.V3 { x: 2.05, y: 0.32, z: -0.05 }
 /// 0 while the server looks across the net, 1 once the eyes are on the ball: they leave just before the head turns to the
 /// hand. Until then the ball lies beyond the corner of the eyes.
-priv fn server_eyes(w: f32) -> f32 { ease((w - TOSS_W + 0.27) / 0.20) }
+priv fn server_eyes(w: f32) -> f32 {
+    let t = heard_at(w)
+    // First on the ball in the palm, then up to the opponent, then the ball again until it is struck.
+    std.f32.max(1.0 - ease((t - 0.47) / 0.07), ease((t - 1.54) / 0.10)) * (1.0 - ease((t - 2.70) / 0.09) * (1.0 - ease((t - 3.05) / 0.20)))
+}
 /// Sweep the eyes at `from` from the point `a` to the point `b`. The direction turns evenly even when one point is far and the other near.
 priv fn sweep(from: bloodshot.V3, a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 {
     let p = a.sub(from)

@@ -12,8 +12,9 @@ namespace bloodshot.balle_de_match
 /// left (10): wrist from the shoulder (ahead, up, out), hand, elbow direction
 /// tray (2): 1 while the free palm carries the ball
 /// steps (9): start, end, foot (0 right, 1 left), ball of the foot x z, heading, height, heel at the push off, toes up at the landing
+/// fly (11): share of the free legs (0 the planted feet, 1 these), right ball of the foot x y z and heel, left the same, heading; y from the floor. For a fall or a jump
 /// heels (6): right heel, left heel (below 0 the toes rise), knees out right and left, height of a jump
-priv struct ToonScore { trunk: Vec<f32>, head: Vec<f32>, right: Vec<f32>, left: Vec<f32>, tray: Vec<f32>, steps: Vec<f32>, heels: Vec<f32>, hits: Vec<ToonHit>, beat: f32 }
+priv struct ToonScore { trunk: Vec<f32>, head: Vec<f32>, right: Vec<f32>, left: Vec<f32>, tray: Vec<f32>, steps: Vec<f32>, heels: Vec<f32>, hits: Vec<ToonHit>, beat: f32, fly: Vec<f32> = [] }
 /// A contact at film time `t`: blade centre, normal of the red side, and how long the exact arm fades in and out.
 @derive(Copy)
 priv struct ToonHit { t: f32, p: bloodshot.V3, n: bloodshot.V3, face: f32, before: f32, after: f32 }
@@ -21,7 +22,7 @@ priv struct ToonHit { t: f32, p: bloodshot.V3, n: bloodshot.V3, face: f32, befor
 @derive(Copy)
 priv struct ToonFix { t: f32, before: f32, after: f32, p: bloodshot.V3, a: bloodshot.V3, pole: f32 }
 /// The lists cut into channels.
-priv struct ToonScorePart { trunk: Vec<Vec<Key>>, head: Vec<Vec<Key>>, right: Vec<Vec<Key>>, left: Vec<Vec<Key>>, tray: Vec<Vec<Key>>, heels: Vec<Vec<Key>>, steps: Vec<f32>, beat: f32 }
+priv struct ToonScorePart { trunk: Vec<Vec<Key>>, head: Vec<Vec<Key>>, right: Vec<Vec<Key>>, left: Vec<Vec<Key>>, tray: Vec<Vec<Key>>, heels: Vec<Vec<Key>>, fly: Vec<Vec<Key>>, steps: Vec<f32>, beat: f32 }
 
 priv fn toon_channels(k: [f32], width: u64) -> Vec<Vec<Key>> {
     let out: Vec<Vec<Key>> = []
@@ -33,7 +34,7 @@ priv fn toon_channels(k: [f32], width: u64) -> Vec<Vec<Key>> {
     out
 }
 priv fn toon_part_of(s: ToonScore) -> ToonScorePart {
-    ToonScorePart { trunk: toon_channels(s.trunk.view_of(), 13), head: toon_channels(s.head.view_of(), 5), right: toon_channels(s.right.view_of(), 10), left: toon_channels(s.left.view_of(), 10), tray: toon_channels(s.tray.view_of(), 2), heels: toon_channels(s.heels.view_of(), 6), steps: s.steps.clone(), beat: s.beat }
+    ToonScorePart { trunk: toon_channels(s.trunk.view_of(), 13), head: toon_channels(s.head.view_of(), 5), right: toon_channels(s.right.view_of(), 10), left: toon_channels(s.left.view_of(), 10), tray: toon_channels(s.tray.view_of(), 2), heels: toon_channels(s.heels.view_of(), 6), fly: toon_channels(s.fly.view_of(), 11), steps: s.steps.clone(), beat: s.beat }
 }
 /// A channel with its corners rounded over two hundredths of a second.
 priv fn toon_read(k: [Key], t: f32) -> f32 {
@@ -233,14 +234,24 @@ priv fn toon_figure_at(s: Side, b: Build, k: ToonScorePart, fixes: [ToonFix], o:
         let f = toon_foot_at(k.steps.view_of(), side, t)
         let heel = f.heel + toon_read(k.heels[side].view_of(), t) + spring * 20.0 * std.f32.max(-e * sway, 0.0)
         let air = std.f32.max(toon_read(k.heels[4].view_of(), t), 0.0)
-        heel += 260.0 * std.f32.min(air, 0.16)
-        let way = yawed(s, f.turn)
-        let base = toon_mirrored(s, f.x, 0.0, f.z).add(v(0.0, FLOOR + 0.022 + f.high + air, 0.0))
+        heel += std.f32.min(260.0 * std.f32.min(air, 0.16), std.f32.max(62.0 - heel, 0.0))
+        let loose = std.f32.clamp(toon_read(k.fly[0].view_of(), t), 0.0, 1.0)
+        // On the tip of the toes the whole foot tips over: the toes only bend so far.
+        let way = yawed(s, glide1(f.turn, toon_read(k.fly[9].view_of(), t), loose))
+        let droop = std.f32.max(heel - 38.0, 0.0)
+        let base = toon_mirrored(s, f.x, 0.0, f.z).add(v(0.0, FLOOR + 0.022 + f.high + air + 0.075 * std.f32.sin(rad(droop)), 0.0))
+        if loose > 0.0 {
+            let j = 1 + 4 * side
+            let w = toon_three(k.fly, j, t)
+            base = base.lerp(toon_mirrored(s, w.x, FLOOR + 0.022 + w.y, w.z), loose)
+            heel = glide1(heel, toon_read(k.fly[j + 3].view_of(), t), loose)
+            droop = glide1(droop, 0.85 * heel, loose)
+        }
         let (toe, ankle) = toon_sole(b, base, way, heel)
         // A leg that would be too short rises on its toes, then stretches.
         let most = 0.985 * (b.thigh + b.shin)
         let short = ankle.sub(hip).length() - most + 0.004
-        if short > 0.0 {
+        if short > 0.0 && loose < 0.5 {
             let (t2, a2) = toon_sole(b, base, way, heel + 48.0 * (1.0 - std.f32.exp(-9.0 * short)))
             toe = t2
             ankle = a2
@@ -248,7 +259,7 @@ priv fn toon_figure_at(s: Side, b: Build, k: ToonScorePart, fixes: [ToonFix], o:
         let far2 = ankle.sub(hip).length()
         let kk = std.f32.clamp(far2 / most, 1.0, 1.12)
         let y = ankle.sub(hip).unit()
-        let ahead = way.add(pelvis.z.mul(0.35)).unit()
+        let ahead = way.mul(1.0 - loose).add(pelvis.z.mul(0.35 + loose)).unit()
         ahead = ahead.sub(y.mul(ahead.dot(y))).unit()
         let open = toon_read(k.heels[2 + side].view_of(), t)
         let right = v(-way.z, 0.0, way.x)
@@ -256,8 +267,9 @@ priv fn toon_figure_at(s: Side, b: Build, k: ToonScorePart, fixes: [ToonFix], o:
         let knee = joint(hip, ankle, b.thigh * kk, b.shin * kk, bent)
         out.push(bone(hip, knee, bent))
         out.push(bone(knee, ankle, bent))
-        out.push(bone(ankle, toe, UP.add(way.mul(0.001))))
-        out.push(bone(toe, toe.add(way).add(UP.mul(if heel < 0.0 { std.f32.tan(rad(-heel)) } else { -0.004 * std.f32.max(air, 0.0) })), UP))
+        out.push(bone(ankle, toe, UP.mul(std.f32.cos(rad(heel))).add(way.mul(0.001 + std.f32.sin(rad(heel))))))
+        let tipped = if heel < 0.0 { heel } else { droop }
+        out.push(bone(toe, toe.add(way.mul(std.f32.cos(rad(tipped)))).sub(UP.mul(std.f32.sin(rad(tipped)))), UP.mul(std.f32.cos(rad(tipped))).add(way.mul(std.f32.sin(rad(tipped))))))
     }
     ToonBody { bones: move out, racket, shoulder: sh, aimed: p, turn: top.x, missing: miss }
 }
@@ -361,12 +373,46 @@ priv fn toon_staged(who: u8, b: Build, score: ToonScore, o: ToonWorld, film: boo
         let l = toon_foot_at(score.steps.view_of(), 1u64, t1 + 0.001)
         feet.push(Feet { from: if film && t0 > 0.0 { world(t0) } else { t0 }, to: if film && t1 > 0.0 { world(t1) } else { t1 }, left: v(s.f * l.x, FLOOR, s.f * l.z), right: v(s.f * r.x, FLOOR, s.f * r.z), yaw: 0.0 })
     }
-    Player { side: s, build: b, bones: move bones, racket: move racket, feet: move feet, film }
+    let hair = toon_hair(bones.view_of())
+    Player { side: s, build: b, bones: move bones, racket: move racket, feet: move feet, film, hair: move hair }
+}
+/// The hair is a stiff mass on a spring: it stays behind when the head starts, goes past when it stops. One small turn, in radians, a pose.
+priv const HAIR_HZ: f32 = 4.6
+priv const HAIR_MOST: f32 = 0.115
+priv fn toon_hair(bones: [bloodshot.Transform3D]) -> Vec<bloodshot.V3> {
+    let n = bones.len / BONES
+    let out: Vec<bloodshot.V3> = []
+    let at = v(0.0, 0.0, 0.0)
+    let going = v(0.0, 0.0, 0.0)
+    let k = (std.f32.TAU * HAIR_HZ) * (std.f32.TAU * HAIR_HZ)
+    let c = 2.0 * 0.30 * std.f32.TAU * HAIR_HZ
+    let h: u64 = 6
+    let far = h.to_f32() / HZ
+    for i in 0..n {
+        let a = bones[(if i > h { i - h } else { 0 }) * BONES + HEAD]
+        let m = bones[i * BONES + HEAD]
+        let b = bones[std.num.min(i + h, n - 1) * BONES + HEAD]
+        let push = b.origin.add(a.origin).sub(m.origin.mul(2.0)).mul(1.0 / (far * far))
+        let turn = toon_spin(m, b).sub(toon_spin(a, m)).mul(1.0 / (far * far))
+        let push2 = push.mul(std.f32.min(1.0, 60.0 / std.f32.max(push.length(), 0.001)))
+        let turn2 = turn.mul(std.f32.min(1.0, 260.0 / std.f32.max(turn.length(), 0.001)))
+        let pull = at.mul(-k).sub(going.mul(c)).sub(turn2.mul(0.8)).sub(m.y.cross(push2).mul(3.0))
+        going = going.add(pull.mul(1.0 / HZ))
+        at = at.add(going.mul(1.0 / HZ))
+        out.push(at.mul(1.0 / (1.0 + at.length() / HAIR_MOST)))
+    }
+    out
+}
+/// The small turn from one frame to the next.
+priv fn toon_spin(a: bloodshot.Transform3D, b: bloodshot.Transform3D) -> bloodshot.V3 { a.x.cross(b.x).add(a.y.cross(b.y)).add(a.z.cross(b.z)).mul(0.5) }
+priv fn sway_at(p: Player, w: f32) -> bloodshot.V3 {
+    let (i, u) = clock(p, acting(p, w))
+    p.hair[i].lerp(p.hair[i + 1], u)
 }
 
 /// The normals of the blade at the five contacts, away from the hitter's side, and the side that hits.
-priv const NORMALS: [[f32; 4]; 5] = [[0.82f32, 0.50, -0.27, 1.0], [-0.61, 0.79, -0.05, -1.0], [0.76, -0.47, -0.46, 1.0], [-0.76, -0.55, 0.35, 1.0], [0.70, -0.50, -0.52, 1.0]]
-priv const FADES: [[f32; 2]; 5] = [[0.20f32, 0.20], [0.26, 0.28], [0.14, 0.10], [0.14, 0.12], [0.14, 0.10]]
+priv const NORMALS: [[f32; 4]; 5] = [[0.82f32, 0.50, -0.27, 1.0], [-0.61, 0.79, -0.05, -1.0], [0.84, -0.44, 0.30, 1.0], [-0.76, -0.55, 0.35, 1.0], [0.80, -0.42, 0.42, 1.0]]
+priv const FADES: [[f32; 2]; 5] = [[0.09f32, 0.10], [0.26, 0.28], [0.14, 0.10], [0.14, 0.12], [0.14, 0.10]]
 priv fn toon_hits_of(rally: Rally, who: u8) -> Vec<ToonHit> {
     let out: Vec<ToonHit> = []
     let i: u64 = 0
