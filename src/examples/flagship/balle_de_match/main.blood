@@ -2,8 +2,10 @@
 /// hall into a WTT night, and one drone flight follows the match point.
 namespace bloodshot.balle_de_match
 
-priv const MATCH_AT: f32 = 14.9 // The prologue ends here.
-priv const TOTAL_S: f32 = 28.34
+priv const MATCH_AT: f32 = 14.9 // The prologue ends here, in scene seconds (see `salle_stj.TAKES`).
+/// Share of the shutter that the players get: their faces and rackets stay readable in the fast gestures.
+priv const CRISP: f32 = 0.45
+priv const TOTAL_S: f32 = 27.4
 priv const PANELS_HUNG: f32 = 4.1
 priv const SOUND: str = "target/balle_de_match.wav"
 
@@ -34,7 +36,7 @@ priv fn small_court(t: f32) -> f32 {
 priv fn wall_behind(t: f32) -> f32 { if t >= CUT_SPIN { 0.0 } else { ease((t - 5.0) / 0.27) } }
 priv struct Actor { play: Player, toon: Toon, front_red: bool }
 
-priv fn appear(a: Actor, r: Court, mut s: bloodshot.Scene3D, lens: bloodshot.V3, joy: bool, near: bool, w0: f32, w1: f32, t0: u64, t1: u64) {
+priv fn appear(a: Actor, r: Court, mut s: bloodshot.Scene3D, lens: bloodshot.V3, joy: bool, near: bool, w0: f32, w1: f32, f0: f32, f1: f32, t0: u64, t1: u64) {
     let open = bones_at(a.play, w0)
     let close = bones_at(a.play, w1)
     if near && !a.front_red {
@@ -43,25 +45,29 @@ priv fn appear(a: Actor, r: Court, mut s: bloodshot.Scene3D, lens: bloodshot.V3,
     }
     let who = if a.front_red { 1u8 } else { 2u8 }
     let eyes = v(0.0, EYE_AT.y, EYE_AT.z)
-    let t = bloodshot.secs(t0)
     let _ = joy
-    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, eyes_on(r.rally, who, w0, open[HEAD].point(eyes)), eyes_on(r.rally, who, w1, close[HEAD].point(eyes)), lens, mien(who, t), mien(who, bloodshot.secs(t1)), squash_at(who, bloodshot.secs(t0)), squash_at(who, bloodshot.secs(t1)))
+    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, eyes_on(r.rally, who, w0, open[HEAD].point(eyes)), eyes_on(r.rally, who, w1, close[HEAD].point(eyes)), lens, mien(who, f0), mien(who, f1), squash_at(who, f0), squash_at(who, f1))
     bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(a.play, w0), racket_at(a.play, w1), a.front_red)
 }
 
 /// A player before the match, on the clock of the dark scene.
 priv fn wait_on(a: Actor, p: Player, who: u8, r: Court, mut s: bloodshot.Scene3D, lens: bloodshot.V3, u0: f32, u1: f32, t0: u64, t1: u64) {
+    let f0 = DARK_AT + u0
+    let f1 = DARK_AT + u1
     let open = bones_at(p, u0)
     let close = bones_at(p, u1)
-    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), waiting_eyes(who, u1), lens, mien(who, bloodshot.secs(t0)), mien(who, bloodshot.secs(t1)), squash_at(who, bloodshot.secs(t0)), squash_at(who, bloodshot.secs(t1)))
+    toon_at(mut s, a.toon, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), waiting_eyes(who, u1), lens, mien(who, f0), mien(who, f1), squash_at(who, f0), squash_at(who, f1))
     bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(p, u0), racket_at(p, u1), a.front_red)
 }
 impl bloodshot.Painter for Court {
     fn draw(r: Court, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
         v0.stack("court", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v0 =>
-            let film_t = bloodshot.secs(sample.t_ns)
+            let aired = bloodshot.secs(sample.t_ns)
+            let film_t = bloodshot.salle_stj.scene_at(aired) // Scene seconds: every key and light below is on this clock.
+            let dazzle = bloodshot.salle_stj.take_at(aired) == bloodshot.salle_stj.DAZZLE
             let open = film_t + 0.0005 < MATCH_AT
-            let shutter = stage.shutter_s
+            let shutter = stage.shutter_s * (if bloodshot.salle_stj.take_at(aired) > 8 { 1.0 } else { bloodshot.salle_stj.TAKES[bloodshot.salle_stj.take_at(aired)].speed })
+            let still = CRISP * shutter
             let dark = film_t >= DARK_AT && film_t < DARK_OUT
             let mood = if dark { bloodshot.salle_stj.Mood { day: 0.0, hps: 1.0, bays: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], court: 0.0, glow: 0.0, dusk: bloodshot.salle_stj.BLACKOUT, club: false } } else if open { bloodshot.salle_stj.prologue_mood(film_t) } else { bloodshot.salle_stj.match_mood() }
             let t = film_t - MATCH_AT
@@ -91,12 +97,12 @@ impl bloodshot.Painter for Court {
             if dark { hero_lights(mut stage.scene3d, r.card, film_t) }
             if open && film_t >= DARK_AT {
                 let u0 = film_t - DARK_AT
-                let u1 = u0 + shutter
-                let t9 = sample.t_ns + bloodshot.sec(shutter.to_f64())
+                let u1 = u0 + still
+                let t9 = sample.t_ns + bloodshot.sec(stage.shutter_s.to_f64())
                 let lens = if dark { hero_shot(film_t, film_t).eye } else { bloodshot.salle_stj.prologue_camera(film_t, film_t).eye }
                 wait_on(r.one, r.wait1, 1u8, r, mut stage.scene3d, lens, u0, u1, sample.t_ns, t9)
                 wait_on(r.two, r.wait2, 2u8, r, mut stage.scene3d, lens, u0, u1, sample.t_ns, t9)
-                bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, 0.0, 0.0, waiting_ball(u0), waiting_ball(u1))
+                bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, 0.0, 0.0, waiting_ball(u0), waiting_ball(u0 + still))
             }
             if open {
                 if film_t < bloodshot.salle_stj.CUT_HPS { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d) }
@@ -104,12 +110,12 @@ impl bloodshot.Painter for Court {
                 return
             }
             let w0 = world(t)
-            let w1 = world(t + shutter)
-            let t1 = sample.t_ns + bloodshot.sec(shutter.to_f64())
+            let w1 = world(t + still)
+            let t1 = sample.t_ns + bloodshot.sec(stage.shutter_s.to_f64())
             let lens = if t < SERVE_OUT { serve_shot(t, t).eye } else { match_shot(r.path, t, t).eye }
             let alone = t >= CUT_COMET && t < CUT_WIDE // The ball has the picture to itself.
-            if !alone { appear(r.one, r, mut stage.scene3d, lens, t >= CUT_JOY, false, w0, w1, sample.t_ns, t1) }
-            if !alone { appear(r.two, r, mut stage.scene3d, lens, false, t >= CUT_COUNTER && t < CUT_ROOF, w0, w1, sample.t_ns, t1) }
+            if !alone { appear(r.one, r, mut stage.scene3d, lens, t >= CUT_JOY, false, w0, w1, film_t, film_t + still, sample.t_ns, t1) }
+            if !alone { appear(r.two, r, mut stage.scene3d, lens, false, t >= CUT_COUNTER && t < CUT_ROOF, w0, w1, film_t, film_t + still, sample.t_ns, t1) }
             if t >= SERVE_OUT && t < CUT_WIDE { // In the wide view the head is too small for it.
                 for e in [0u64, 1] {
                     let b = bones_at(if e == 0 { r.one.play } else { r.two.play }, w0)
@@ -146,20 +152,22 @@ priv fn film() -> bloodshot.Scene<Court> needs { std.sys.Fs, std.sys.Stdio, std.
         titles: bloodshot.balle_de_match.titles.make_titles()
         path: move path, rally: move rally, one: move one, two: move two, wait1: move wait1, wait2: move wait2, card: g.add(bloodshot.Mesh3D.panel()), fx: make_fx(mut g)?
     }
-    let cuts: Vec<u64> = [at(bloodshot.salle_stj.CUT_HPS), at(bloodshot.salle_stj.CUT_HERO), at(bloodshot.salle_stj.CUT_BACK), at(bloodshot.salle_stj.CUT_TABLE), at(bloodshot.salle_stj.CUT_SHOW), at(MATCH_AT), at(MATCH_AT + CUT_SERVE), at(MATCH_AT + SERVE_OUT), at(MATCH_AT + CUT_DIVE), at(MATCH_AT + CUT_SPIN), at(MATCH_AT + CUT_COUNTER), at(MATCH_AT + CUT_ROOF), at(MATCH_AT + CUT_WINNER), at(MATCH_AT + CUT_COMET), at(MATCH_AT + CUT_WIDE), at(MATCH_AT + CUT_JOY), at(MATCH_AT + CUT_LOGO)]
+    let cuts: Vec<u64> = []
+    for k in 1..9 { cuts.push(at(bloodshot.salle_stj.TAKES[k].at)) }
+    for c in [0.0f32, CUT_SERVE, SERVE_OUT, CUT_DIVE, CUT_SPIN, CUT_COUNTER, CUT_WINNER, CUT_COMET, CUT_WIDE, CUT_JOY, CUT_LOGO] { cuts.push(at(bloodshot.salle_stj.MATCH_ON + c)) }
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Gymnase ferme")
     seq.seek(cuts[0])
     let _ = seq.beat("Extinction")
-    seq.seek(at(bloodshot.salle_stj.CUT_LED))
+    seq.seek(at(bloodshot.salle_stj.film_at(bloodshot.salle_stj.BIG_HIT)))
     let _ = seq.beat("Panneaux LED")
-    seq.seek(at(bloodshot.salle_stj.CUT_SHOW))
+    seq.seek(at(bloodshot.salle_stj.film_at(bloodshot.salle_stj.CUT_SHOW)))
     let _ = seq.beat("Show")
-    seq.seek(at(MATCH_AT))
+    seq.seek(at(bloodshot.salle_stj.MATCH_ON))
     let _ = seq.beat("Service")
-    seq.seek(at(MATCH_AT + CHASE_AT))
+    seq.seek(at(bloodshot.salle_stj.MATCH_ON + CHASE_AT))
     let _ = seq.beat("Suivi de balle")
-    seq.seek(at(MATCH_AT + 7.85))
+    seq.seek(at(bloodshot.salle_stj.MATCH_ON + 7.85))
     let _ = seq.beat("Point")
     seq.seek(at(TOTAL_S))
     bloodshot.Scene<Court> {

@@ -10,29 +10,28 @@ priv const WIDE: f32 = 0.7625
 priv const FLOOR: f32 = -0.76
 priv const FENCE_X: f32 = 8.155 // The end barriers of the hall (`fences` in salle_stj/gym.blood).
 priv const SIDE_Z: f32 = -4.55 // The side barrier the winner runs to.
-priv const FILM_S: f32 = 13.44
+priv const FILM_S: f32 = 14.2
 priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
 
 // Film time to world time: slow while the racket comes, a quick pass over each contact (the blade would else seem
 // to carry the ball), slow again once there is air between them.
 @derive(Copy)
 priv struct Pace { t: f32, speed: f32 }
-priv const PACES: u64 = 45
-priv fn paces() -> [Pace; 45] {
+priv const PACES: u64 = 46
+priv fn paces() -> [Pace; 46] {
     [
         Pace { t: 0.0000, speed: 0.73150 }, Pace { t: 1.2000, speed: 0.73150 }, Pace { t: 1.5000, speed: 1.00000 }, Pace { t: 2.5000, speed: 1.00000 }
         Pace { t: 2.6000, speed: 0.25000 }, Pace { t: 2.6650, speed: 0.19000 }, Pace { t: 2.7200, speed: 0.19000 }, Pace { t: 2.8800, speed: 0.62000 }
         Pace { t: 3.0500, speed: 0.73280 }, Pace { t: 3.6500, speed: 0.73280 }, Pace { t: 3.8500, speed: 0.25000 }, Pace { t: 4.0500, speed: 0.47780 }
         Pace { t: 5.0300, speed: 0.47780 }, Pace { t: 5.1000, speed: 0.11752 }, Pace { t: 5.3600, speed: 0.11752 }, Pace { t: 5.5000, speed: 0.24000 }
-        Pace { t: 5.5550, speed: 0.38000 }, Pace { t: 5.6000, speed: 0.38000 }, Pace { t: 5.6250, speed: 0.07500 }, Pace { t: 5.7763, speed: 0.07500 }
-        Pace { t: 5.8600, speed: 0.46460 }, Pace { t: 6.6400, speed: 0.46460 }, Pace { t: 6.7000, speed: 0.07000 }, Pace { t: 6.7770, speed: 0.07000 }
-        Pace { t: 6.8050, speed: 0.27000 }, Pace { t: 6.8750, speed: 0.27000 }, Pace { t: 6.9000, speed: 0.07000 }, Pace { t: 6.9700, speed: 0.07000 }
-        Pace { t: 7.0200, speed: 0.66200 }, Pace { t: 7.5300, speed: 0.66200 }, Pace { t: 7.6000, speed: 0.31006 }, Pace { t: 7.7000, speed: 0.31006 }
-        Pace { t: 7.8334, speed: 0.27000 }, Pace { t: 7.8750, speed: 0.38000 }, Pace { t: 7.9050, speed: 0.38000 }, Pace { t: 7.9250, speed: 0.06000 }
-        Pace { t: 7.9500, speed: 0.03478 }, Pace { t: 9.1500, speed: 0.03478 }, Pace { t: 9.2000, speed: 0.62000 }, Pace { t: 9.3600, speed: 0.62000 }
-        // The winner hangs over the table, lands at 9.63, and is gone.
-        Pace { t: 9.4600, speed: 0.10000 }, Pace { t: 9.6400, speed: 0.10000 }, Pace { t: 9.7000, speed: 0.55000 }, Pace { t: 9.9500, speed: 0.55000 }
-        Pace { t: 10.1000, speed: 1.00000 }
+        Pace { t: 5.5550, speed: 0.38000 }, Pace { t: 5.6000, speed: 0.38000 }, Pace { t: 5.7900, speed: 0.38000 }, Pace { t: 5.8300, speed: 0.13000 }
+        Pace { t: 6.0700, speed: 0.13000 }, Pace { t: 6.1200, speed: 0.52813 }, Pace { t: 6.6200, speed: 0.52813 }, Pace { t: 6.7000, speed: 0.07000 }
+        Pace { t: 6.7770, speed: 0.07000 }, Pace { t: 6.8050, speed: 0.27000 }, Pace { t: 6.8750, speed: 0.27000 }, Pace { t: 6.9000, speed: 0.07000 }
+        Pace { t: 6.9700, speed: 0.07000 }, Pace { t: 7.0200, speed: 0.66200 }, Pace { t: 7.5300, speed: 0.66200 }, Pace { t: 7.6000, speed: 0.31006 }
+        Pace { t: 7.7000, speed: 0.31006 }, Pace { t: 7.8334, speed: 0.27000 }, Pace { t: 7.8750, speed: 0.38000 }, Pace { t: 7.9050, speed: 0.38000 }
+        Pace { t: 8.1300, speed: 0.38000 }, Pace { t: 8.1700, speed: 0.03400 }, Pace { t: 8.9300, speed: 0.03400 }, Pace { t: 8.9800, speed: 0.16136 }
+        Pace { t: 9.3600, speed: 0.16136 }, Pace { t: 9.4600, speed: 0.10000 }, Pace { t: 9.6400, speed: 0.10000 }, Pace { t: 9.7000, speed: 0.55000 }
+        Pace { t: 9.9500, speed: 0.55000 }, Pace { t: 10.1000, speed: 1.00000 }
     ]
 }
 priv fn world(t: f32) -> f32 {

@@ -95,16 +95,16 @@ priv fn drone(rally: Rally) -> Flightpath {
 priv const CUT_DIVE: f32 = 4.0
 priv const DIVE_S: f32 = 1.05
 /// The brush is done: cut to the ball that spins away.
-priv const CUT_SPIN: f32 = 5.62
+priv const CUT_SPIN: f32 = 5.80
 /// The visitor's answer, from the side.
-priv const CUT_COUNTER: f32 = 6.325
-/// Their loop has gone: a turning view from the roof.
-priv const CUT_ROOF: f32 = 6.98
-priv const CUT_WINNER: f32 = 7.30
+priv const CUT_COUNTER: f32 = 6.10
+/// Their loop has gone: our player loads the last one. The view from the roof is off (it was too short to be read).
+priv const CUT_ROOF: f32 = 7.10
+priv const CUT_WINNER: f32 = 7.10
 /// The ball alone, close, almost stopped, with its light.
-priv const CUT_COMET: f32 = 7.95
+priv const CUT_COMET: f32 = 8.15
 /// The ball that nobody will reach: low behind the visitor, it comes past him and past the camera.
-priv const CUT_WIDE: f32 = 9.19
+priv const CUT_WIDE: f32 = 8.95
 priv const CUT_JOY: f32 = 10.20
 /// High and wide, the court under the logo.
 priv const CUT_LOGO: f32 = 11.74

@@ -25,6 +25,48 @@ pub const BLACKOUT: f32 = 0.05
 /// Clock of the camera push only.
 pub const IGNITE: f32 = 9.90
 
+/// The cut of the prologue. The scenes play on their own clock (`from`, the "scene second" of every key in the prologue);
+/// a take shows them from film second `at`, at `speed`. The match starts at film second `MATCH_ON`, its scenes at `PROLOGUE_S`.
+@derive(Copy)
+pub struct Take { pub at: f32, pub from: f32, pub speed: f32 }
+pub const MATCH_ON: f32 = 13.2
+pub const TAKES: [Take; 9] = [
+    Take { at: 0.0, from: 0.50, speed: 1.0 }        // The sign.
+    Take { at: 2.1, from: 2.60, speed: 1.0 }        // The lamps die.
+    Take { at: 3.6, from: 4.10, speed: 1.3095 }     // The rise in the dark.
+    Take { at: 5.7, from: 6.85, speed: 1.0 }        // Clac, "huh?".
+    Take { at: 6.9, from: 8.05, speed: 0.8334 }     // Black.
+    Take { at: 7.8, from: 8.80, speed: 1.0 }        // The hit.
+    Take { at: 9.3, from: 8.85, speed: 1.0 }        // The same instant from the front: the hero under the light.
+    Take { at: 10.2, from: 10.60, speed: 1.9167 }   // The table.
+    Take { at: 11.4, from: 12.90, speed: 1.1111 }   // The flight.
+]
+/// The take of the hero under the new light; its scene seconds are those of the hit.
+pub const DAZZLE: u64 = 6
+/// The take on screen at film second `f`; 9 in the match.
+pub fn take_at(f: f32) -> u64 {
+    if f + 0.0005 >= MATCH_ON { return 9 }
+    let k: u64 = 0
+    for i in 0..9 { if f + 0.0005 >= TAKES[i].at { k = i } }
+    k
+}
+/// Scene second at film second `f`.
+pub fn scene_at(f: f32) -> f32 {
+    let k = take_at(f)
+    if k > 8 { f - MATCH_ON + PROLOGUE_S } else { TAKES[k].from + std.f32.max(f - TAKES[k].at, 0.0) * TAKES[k].speed }
+}
+/// Film second at which scene second `s` is first seen (a scene second that is cut out gives the next cut).
+pub fn film_at(s: f32) -> f32 {
+    if s >= PROLOGUE_S { return s - PROLOGUE_S + MATCH_ON }
+    for i in 0..9 {
+        if i == DAZZLE { continue }
+        let end = if i == 8 { MATCH_ON } else { TAKES[i + 1].at }
+        let f = TAKES[i].at + std.f32.max(s - TAKES[i].from, 0.0) / TAKES[i].speed
+        if f < end { return f }
+    }
+    MATCH_ON
+}
+
 @derive(Copy)
 pub enum CueKind { LampOff, Relay, PanelOn, Whoosh, Impact }
 /// One sound to place, in prologue seconds. `pan` runs from -1 to 1.
