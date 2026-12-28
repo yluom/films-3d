@@ -1,0 +1,1958 @@
+/// The clothes: garments cut from distance fields, carried by the skeleton, then relaxed as cloth each frame.
+/// A frame depends only on the poses it is given, so frames render in any order.
+namespace bloodshot.balle_de_match
+
+/// Bind shape of one garment while it is being cut. `part` holds one bit for each cut the triangle lies beyond.
+priv struct Sheet { p: Vec<bloodshot.V3>, tri: Vec<u32>, part: Vec<u8>, lock: Vec<bool> }
+
+priv fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = std.f32.max(k - std.f32.abs(a - b), 0.0) / k
+    std.f32.min(a, b) - h * h * k * 0.25
+}
+/// At most 12 mm a pass, so a deep start eases out instead of jumping.
+priv fn eased(p: bloodshot.V3, q: bloodshot.V3) -> bloodshot.V3 {
+    let d = q.sub(p)
+    let l = d.length()
+    if l > 0.012 { p.add(d.mul(0.012 / l)) } else { q }
+}
+priv fn step3(a: f32, b: f32, x: f32) -> f32 { let t = ui.clamp01((x - a) / (b - a)); t * t * (3.0 - 2.0 * t) }
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+/// Distance to a tapered capsule.
+priv fn limb(p: bloodshot.V3, a: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32) -> f32 {
+    let d = b.sub(a)
+    let t = ui.clamp01(p.sub(a).dot(d) / d.dot(d))
+    p.sub(a.add(d.mul(t))).length() - mix(ra, rb, t)
+}
+/// Radial distance to an ellipse in the ground plane.
+priv fn hoop(x: f32, z: f32, front: f32, side: f32) -> f32 {
+    let r = std.f32.sqrt(x * x + z * z)
+    let k = std.f32.sqrt((x / front) * (x / front) + (z / side) * (z / side))
+    if k < 0.001 { -std.f32.min(front, side) } else { r - r / k }
+}
+/// Piecewise smooth table of (height, front, side).
+priv fn girth(rows: [[f32; 3]], y: f32) -> (f32, f32) {
+    let i: u64 = 0
+    while i + 2 < rows.len && y > rows[i + 1][0] { i += 1 }
+    let t = step3(rows[i][0], rows[i + 1][0], y)
+    (mix(rows[i][1], rows[i + 1][1], t), mix(rows[i][2], rows[i + 1][2], t))
+}
+
+@derive(Copy)
+priv struct ShirtField { sh: bloodshot.V3, d: bloodshot.V3, open: bool = false }
+impl bloodshot.SdfField for ShirtField {
+    fn dist(f: ShirtField, p: bloodshot.V3) -> f32 {
+        let q = v(p.x, p.y, std.f32.abs(p.z))
+        let rows: [[f32; 3]; 6] = [[0.76, 0.136, 0.182], [0.95, 0.138, 0.186], [1.08, 0.140, 0.186], [1.25, 0.146, 0.188], [1.36, 0.140, 0.186], [1.50, 0.130, 0.180]]
+        let (front, side) = girth(rows, p.y)
+        let over = std.f32.max(p.y - 1.30, 0.0) / 0.165
+        let s = std.f32.sqrt(std.f32.max(1.0 - over * over, 0.0025))
+        let trunk = hoop(p.x - 0.004, p.z, front * s, side * s)
+        let yoke = limb(q, v(0.0, 1.425, 0.045), f.sh.add(v(0.0, -0.016, 0.0)), 0.046, 0.040)
+        // The sleeve lies on top of the arm: all its fullness hangs below.
+        let sleeve = limb(q, f.sh.add(v(0.0, -0.012, 0.0)), f.sh.add(f.d.mul(0.30)).add(v(0.0, -0.004, -0.004)), 0.041, 0.057)
+        let neck = limb(q, v(0.0, 1.42, 0.0), v(0.018, 1.62, 0.0), 0.076, 0.070)
+        if f.open { smin(smin(trunk, yoke, 0.04), sleeve, 0.022) } else { smin(smin(smin(trunk, yoke, 0.04), sleeve, 0.022), neck, 0.03) }
+    }
+}
+@derive(Copy)
+priv struct ShortsField { hip: bloodshot.V3, d: bloodshot.V3 }
+impl bloodshot.SdfField for ShortsField {
+    fn dist(f: ShortsField, p: bloodshot.V3) -> f32 {
+        let q = v(p.x, p.y, std.f32.abs(p.z))
+        let rows: [[f32; 3]; 4] = [[0.80, 0.124, 0.164], [0.90, 0.121, 0.172], [0.98, 0.115, 0.167], [1.07, 0.108, 0.150]]
+        let (front, side) = girth(rows, p.y)
+        let trunk = std.f32.max(hoop(p.x + 0.008, p.z, front, side), 0.845 - p.y)
+        smin(trunk, limb(q, f.hip.add(f.d.mul(0.02)), f.hip.add(f.d.mul(0.40)), 0.100, 0.115), 0.04)
+    }
+}
+
+priv fn cells(a: f32, b: f32, h: f32) -> u32 { ((b - a) / h).to_u32() }
+priv fn net<F: bloodshot.SdfField>(f: F, lo: bloodshot.V3, hi: bloodshot.V3, h: f32) -> Sheet fails { bloodshot.Error } {
+    let grid = bloodshot.SdfGrid { min: lo, max: hi, nx: cells(lo.x, hi.x, h), ny: cells(lo.y, hi.y, h), nz: cells(lo.z, hi.z, h), lipschitz: 0.0, mesher: .SurfaceNets }
+    let m = bloodshot.sdf_mesh_field(f, grid)?.mesh
+    let p = m.positions.clone()
+    let tri = m.indices.clone()
+    let e: f32 = 0.0005
+    // Even out the net along the surface.
+    for _ in 0..12 {
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..p.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(0.0) }
+        for t in 0..tri.len() / 3 {
+            for k in 0..3 {
+                let a = tri[t * 3 + k].to_u64()
+                let b = tri[t * 3 + (k + 1) % 3].to_u64()
+                sum[a] = sum[a].add(p[b]); deg[a] += 1.0
+                sum[b] = sum[b].add(p[a]); deg[b] += 1.0
+            }
+        }
+        for i in 0..p.len() {
+            let q = p[i].lerp(sum[i].mul(1.0 / std.f32.max(deg[i], 1.0)), 0.6)
+            for _ in 0..2 {
+                let d = f.dist(q)
+                let gr = v(f.dist(q.add(v(e, 0.0, 0.0))) - d, f.dist(q.add(v(0.0, e, 0.0))) - d, f.dist(q.add(v(0.0, 0.0, e))) - d).mul(1.0 / e)
+                q = q.sub(gr.mul(d / std.f32.max(gr.dot(gr), 0.25)))
+            }
+            p[i] = q
+        }
+    }
+    let part: Vec<u8> = []
+    let lock: Vec<bool> = []
+    for _ in 0..tri.len() / 3 { part.push(0u8) }
+    for _ in 0..p.len() { lock.push(false) }
+    Sheet { p: move p, tri: move tri, part: move part, lock: move lock }
+}
+
+/// Cut along `f = 0`. The positive side is dropped, or tagged with `bit` when that is not zero.
+priv fn cut(mut s: Sheet, f: bloodshot.V3 -> f32, bit: u8) {
+    let val: Vec<f32> = []
+    for q in s.p { val.push(f(q)) }
+    let near: Vec<f32> = []
+    let goal: Vec<bloodshot.V3> = []
+    for q in s.p { near.push(0.34); goal.push(q) }
+    for t in 0..s.tri.len() / 3 {
+        for k in 0..3 {
+            let a = s.tri[t * 3 + k].to_u64()
+            let b = s.tri[t * 3 + (k + 1) % 3].to_u64()
+            if val[a] * val[b] >= 0.0 { continue }
+            let u = val[a] / (val[a] - val[b])
+            if u < near[a] && !s.lock[a] { near[a] = u; goal[a] = s.p[a].lerp(s.p[b], u) }
+            if 1.0 - u < near[b] && !s.lock[b] { near[b] = 1.0 - u; goal[b] = s.p[b].lerp(s.p[a], 1.0 - u) }
+        }
+    }
+    for i in 0..s.p.len() { if near[i] < 0.34 { s.p[i] = goal[i]; val[i] = 0.0; s.lock[i] = true } }
+    let seen: Map<u64, u32> = Map.new()
+    let tri: Vec<u32> = []
+    let part: Vec<u8> = []
+    for t in 0..s.tri.len() / 3 {
+        let ring: Vec<u32> = []
+        for k in 0..3 {
+            let a = s.tri[t * 3 + k]
+            let b = s.tri[t * 3 + (k + 1) % 3]
+            let fa = val[a.to_u64()]
+            let fb = val[b.to_u64()]
+            ring.push(a)
+            if fa * fb < 0.0 {
+                let key = (std.num.min(a, b).to_u64() << 32u64) | std.num.max(a, b).to_u64()
+                if seen.get_cloned(key) is .Some(id) { ring.push(id) } else {
+                    let id = s.p.len().to_u32()
+                    s.p.push(s.p[a.to_u64()].lerp(s.p[b.to_u64()], fa / (fa - fb)))
+                    s.lock.push(true)
+                    val.push(0.0)
+                    seen.insert(key, id)
+                    ring.push(id)
+                }
+            }
+        }
+        for side in 0..2 {
+            let sign: f32 = if side == 0 { -1.0 } else { 1.0 }
+            if side == 1 && bit == 0u8 { continue }
+            let poly: Vec<u32> = []
+            let solid = false
+            for i in ring { let x = val[i.to_u64()] * sign; if x >= 0.0 { poly.push(i) }; if x > 0.0 { solid = true } }
+            if !solid || poly.len() < 3 { continue }
+            for k in 1..poly.len() - 1 {
+                tri.push(poly[0]); tri.push(poly[k]); tri.push(poly[k + 1])
+                part.push(if side == 1 { s.part[t] | bit } else { s.part[t] })
+            }
+        }
+    }
+    s.tri = move tri
+    s.part = move part
+}
+/// Forget the vertices no triangle uses.
+priv fn prune(s: Sheet) -> Sheet {
+    let at: Vec<u32> = []
+    for _ in 0..s.p.len() { at.push(0xFFFF_FFFFu32) }
+    let p: Vec<bloodshot.V3> = []
+    let tri: Vec<u32> = []
+    let lock: Vec<bool> = []
+    for i in s.tri {
+        let k = i.to_u64()
+        if at[k] == 0xFFFF_FFFFu32 { at[k] = p.len().to_u32(); p.push(s.p[k]); lock.push(s.lock[k]) }
+        tri.push(at[k])
+    }
+    Sheet { p: move p, tri: move tri, part: s.part.clone(), lock: move lock }
+}
+
+/// One Loop subdivision kept as weights, so posing the coarse net also poses the smooth surface.
+priv struct Smooth {
+    start: Vec<u32>, from: Vec<u32>, weight: Vec<f32>, tri: Vec<u32>, part: Vec<u8>
+    rim: Vec<u32> // Open edges, wound with their triangle.
+    pair: Vec<u32>, fold: Vec<u32> // Coarse edges, and the corners facing each other across them.
+}
+priv fn smooth(s: Sheet) -> Smooth {
+    let nv = s.p.len()
+    let seen: Map<u64, u32> = Map.new()
+    let pair: Vec<u32> = []
+    let far: Vec<u32> = []
+    let count: Vec<u32> = []
+    let te: Vec<u32> = []
+    for t in 0..s.tri.len() / 3 {
+        for k in 0..3 {
+            let a = s.tri[t * 3 + k]
+            let b = s.tri[t * 3 + (k + 1) % 3]
+            let c = s.tri[t * 3 + (k + 2) % 3]
+            let key = (std.num.min(a, b).to_u64() << 32u64) | std.num.max(a, b).to_u64()
+            if seen.get_cloned(key) is .Some(id) {
+                let e = id.to_u64()
+                if count[e] == 1u32 { far[e * 2 + 1] = c }
+                count[e] += 1u32
+                te.push(id)
+            } else {
+                let id = count.len().to_u32()
+                seen.insert(key, id)
+                pair.push(a); pair.push(b); far.push(c); far.push(c); count.push(1u32)
+                te.push(id)
+            }
+        }
+    }
+    let ne = count.len()
+    let deg: Vec<u32> = []
+    let open: Vec<u32> = []
+    for _ in 0..nv { deg.push(0u32); open.push(0u32) }
+    for e in 0..ne { for k in 0..2 {
+        let i = pair[e * 2 + k].to_u64()
+        deg[i] += 1u32
+        if count[e] == 1u32 { open[i] += 1u32 }
+    } }
+    let head: Vec<u32> = [0u32]
+    for i in 0..nv { head.push(head[i] + deg[i]) }
+    let fill = head.clone()
+    let next: Vec<u32> = []
+    let edge: Vec<bool> = []
+    for _ in 0..ne * 2 { next.push(0u32); edge.push(false) }
+    for e in 0..ne { for k in 0..2 {
+        let i = pair[e * 2 + k].to_u64()
+        next[fill[i].to_u64()] = pair[e * 2 + 1 - k]
+        edge[fill[i].to_u64()] = count[e] == 1u32
+        fill[i] += 1u32
+    } }
+    let start: Vec<u32> = [0u32]
+    let from: Vec<u32> = []
+    let weight: Vec<f32> = []
+    for i in 0..nv {
+        let k = deg[i].to_f32()
+        let beta = if deg[i] == 3u32 { 0.1875 } else { 0.375 / std.f32.max(k, 1.0) }
+        let on_rim = open[i] > 0u32
+        from.push(i.to_u32())
+        weight.push(if on_rim { if open[i] == 2u32 { 0.75 } else { 1.0 } } else { 1.0 - k * beta })
+        for j in head[i].to_u64()..head[i + 1].to_u64() {
+            if on_rim {
+                if edge[j] && open[i] == 2u32 { from.push(next[j]); weight.push(0.125) }
+            } else { from.push(next[j]); weight.push(beta) }
+        }
+        start.push(from.len().to_u32())
+    }
+    let fold: Vec<u32> = []
+    for e in 0..ne {
+        let shut = count[e] == 2u32
+        for k in 0..2 { from.push(pair[e * 2 + k]); weight.push(if shut { 0.375 } else { 0.5 }) }
+        if shut { for k in 0..2 { from.push(far[e * 2 + k]); weight.push(0.125); fold.push(far[e * 2 + k]) } }
+        start.push(from.len().to_u32())
+    }
+    let tri: Vec<u32> = []
+    let part: Vec<u8> = []
+    let rim: Vec<u32> = []
+    let base = nv.to_u32()
+    for t in 0..s.tri.len() / 3 {
+        let i: [u32; 3] = [s.tri[t * 3], s.tri[t * 3 + 1], s.tri[t * 3 + 2]]
+        let m: [u32; 3] = [base + te[t * 3], base + te[t * 3 + 1], base + te[t * 3 + 2]]
+        for k in 0..3 {
+            tri.push(i[k]); tri.push(m[k]); tri.push(m[(k + 2) % 3])
+            if count[te[t * 3 + k].to_u64()] == 1u32 { rim.push(i[k]); rim.push(m[k]); rim.push(m[k]); rim.push(i[(k + 1) % 3]) }
+        }
+        for k in 0..3 { tri.push(m[k]) }
+        for _ in 0..4 { part.push(s.part[t]) }
+    }
+    Smooth { start: move start, from: move from, weight: move weight, tri: move tri, part: move part, rim: move rim, pair: move pair, fold: move fold }
+}
+priv fn smoothed(s: Smooth, p: [bloodshot.V3]) -> Vec<bloodshot.V3> {
+    let out: Vec<bloodshot.V3> = []
+    out.reserve(s.start.len())
+    for i in 0..s.start.len() - 1 {
+        let q = v(0.0, 0.0, 0.0)
+        for j in s.start[i].to_u64()..s.start[i + 1].to_u64() { q = q.add(p[s.from[j].to_u64()].mul(s.weight[j])) }
+        out.push(q)
+    }
+    out
+}
+priv fn normals_of(tri: [u32], p: [bloodshot.V3]) -> Vec<bloodshot.V3> {
+    let out: Vec<bloodshot.V3> = []
+    out.reserve(p.len)
+    for _ in 0..p.len { out.push(v(0.0, 0.0, 0.0)) }
+    for t in 0..tri.len / 3 {
+        let a = tri[t * 3].to_u64()
+        let b = tri[t * 3 + 1].to_u64()
+        let c = tri[t * 3 + 2].to_u64()
+        let n = p[b].sub(p[a]).cross(p[c].sub(p[a]))
+        out[a] = out[a].add(n)
+        out[b] = out[b].add(n)
+        out[c] = out[c].add(n)
+    }
+    for i in 0..p.len {
+        let l = out[i].length()
+        out[i] = if l > 1.0e-12 { out[i].mul(1.0 / l) } else { UP }
+    }
+    out
+}
+
+/// The part of a garment drawn with one material. `drop` is the depth under the outer face, zero on it.
+priv struct Shell { dyn: bloodshot.DynamicMesh3D, at: Vec<u32>, drop: Vec<f32>, mat: bloodshot.Material3D }
+
+/// Outer face of the chosen parts, a rolled lip on every opening, and the lining as far in as a lens can see.
+priv fn shell(mut g: bloodshot.Geometry3D, s: Smooth, p: [bloodshot.V3], mask: u8, want: u8, thick: f32, rings: u64, uv: (bloodshot.V3, u8) -> bloodshot.UV3D, move mat: bloodshot.Material3D) -> Shell fails { bloodshot.Error } {
+    let n = normals_of(s.tri.view_of(), p)
+    let w = Draft { m: bloodshot.Mesh3D {}, at: [], drop: [], seen: Map.new() }
+    let close: Vec<bool> = []
+    for _ in 0..p.len { close.push(false) }
+    for i in s.rim { close[i.to_u64()] = true }
+    for _ in 0..rings {
+        let was = close.clone()
+        for t in 0..s.part.len() {
+            if was[s.tri[t * 3].to_u64()] || was[s.tri[t * 3 + 1].to_u64()] || was[s.tri[t * 3 + 2].to_u64()] {
+                for k in 0..3 { close[s.tri[t * 3 + k].to_u64()] = true }
+            }
+        }
+    }
+    let rim: Map<u64, bool> = Map.new()
+    for e in 0..s.rim.len() / 2 { rim.insert((s.rim[e * 2].to_u64() << 32u64) | s.rim[e * 2 + 1].to_u64(), true) }
+    for t in 0..s.part.len() {
+        let part = s.part[t]
+        if part & mask != want { continue }
+        let i: [u32; 3] = [s.tri[t * 3], s.tri[t * 3 + 1], s.tri[t * 3 + 2]]
+        let hi: [u32; 3] = [0u32, 0u32, 0u32]
+        for k in 0..3 {
+            let q = i[k].to_u64()
+            hi[k] = corner(mut w, i[k], part, false, thick, p[q], n[q], uv(p[q], part))
+        }
+        for k in 0..3 { w.m.indices.push(hi[k]) }
+        let lined = close[i[0].to_u64()] && close[i[1].to_u64()] && close[i[2].to_u64()]
+        if thick <= 0.0 || !lined { continue }
+        let lo: [u32; 3] = [0u32, 0u32, 0u32]
+        for k in 0..3 {
+            let q = i[k].to_u64()
+            lo[k] = corner(mut w, i[k], part, true, thick, p[q], n[q], uv(p[q], part))
+        }
+        for k in 0..3 { w.m.indices.push(lo[2 - k]) }
+        for k in 0..3 {
+            let e = (k + 1) % 3
+            if rim.contains((i[k].to_u64() << 32u64) | i[e].to_u64()) {
+                for q in [hi[e], hi[k], lo[k], hi[e], lo[k], lo[e]] { w.m.indices.push(q) }
+            }
+        }
+    }
+    Shell { dyn: g.add_dynamic_mesh(move w.m, true)?, at: move w.at, drop: move w.drop, mat }
+}
+/// A shell while it is being assembled.
+priv struct Draft { m: bloodshot.Mesh3D, at: Vec<u32>, drop: Vec<f32>, seen: Map<u64, u32> }
+priv fn corner(mut w: Draft, i: u32, part: u8, low: bool, thick: f32, p: bloodshot.V3, n: bloodshot.V3, uv: bloodshot.UV3D) -> u32 {
+    let key = (i.to_u64() << 9u64) | (part.to_u64() << 1u64) | (if low { 1u64 } else { 0u64 })
+    if w.seen.get_cloned(key) is .Some(id) { return id }
+    let id = w.m.positions.len().to_u32()
+    w.m.positions.push(if low { p.sub(n.mul(thick)) } else { p })
+    w.m.normals.push(if low { n.mul(-1.0) } else { n })
+    w.m.uvs.push(uv)
+    w.at.push(i)
+    w.drop.push(if low { thick } else { 0.0 })
+    w.seen.insert(key, id)
+    id
+}
+priv fn layer(s: Shell, p: [bloodshot.V3], n: [bloodshot.V3]) -> Vec<bloodshot.PatchVertex> {
+    let out: Vec<bloodshot.PatchVertex> = []
+    out.reserve(s.at.len())
+    for i in 0..s.at.len() {
+        let k = s.at[i].to_u64()
+        out.push(bloodshot.PatchVertex { point: p[k].sub(n[k].mul(s.drop[i])), normal: if s.drop[i] > 0.0 { n[k].mul(-1.0) } else { n[k] } })
+    }
+    out
+}
+priv fn wear(s: Shell, mut scene: bloodshot.Scene3D, a: [bloodshot.V3], b: [bloodshot.V3], na: [bloodshot.V3], nb: [bloodshot.V3], t0: u64, t1: u64) {
+    let id = bloodshot.Transform3D {}
+    scene.dynamic_shutter_instance(s.dyn, Posed { open: layer(s, a, na), close: layer(s, b, nb), t_open: t0 }, t0, t1, id, id, s.mat)
+}
+
+/// What the cloth rests on: tapered elliptic capsules in bone space, sized to the body.
+@derive(Copy)
+priv struct Lump { bone: u64, y0: f32, y1: f32, side0: f32, side1: f32, front0: f32, front1: f32, ahead: f32 = 0.0, out: f32 = 0.0 }
+priv fn lumps(b: Build) -> Vec<Lump> {
+    let out: Vec<Lump> = [
+        Lump { bone: PELVIS, y0: -0.05, y1: 0.12, side0: 0.166, side1: 0.142, front0: 0.112, front1: 0.100 }
+        Lump { bone: SPINE, y0: 0.0, y1: b.rib, side0: 0.142, side1: 0.160, front0: 0.100, front1: 0.115 }
+        Lump { bone: CHEST, y0: 0.0, y1: 0.10, side0: 0.160, side1: 0.158, front0: 0.116, front1: 0.108 }
+        Lump { bone: CHEST, y0: 0.15, y1: b.top + 0.06, side0: 0.110, side1: 0.058, front0: 0.080, front1: 0.058 }
+    ]
+    for f in [1.0f32, -1.0f32] {
+        out.push(Lump { bone: PELVIS, y0: -0.07, y1: -0.01, side0: 0.088, side1: 0.080, front0: 0.085, front1: 0.080, ahead: -0.045, out: 0.072 * f })
+    }
+    for j in [CLAV_R, CLAV_L] { out.push(Lump { bone: j, y0: 0.02, y1: b.shoulder - 0.03, side0: 0.050, side1: 0.052, front0: 0.055, front1: 0.054 }) }
+    for j in [ARM_R, ARM_L] {
+        out.push(Lump { bone: j, y0: 0.0, y1: 0.10, side0: 0.056, side1: 0.052, front0: 0.058, front1: 0.052 })
+        out.push(Lump { bone: j, y0: 0.10, y1: b.arm, side0: 0.052, side1: 0.043, front0: 0.052, front1: 0.043 })
+    }
+    for j in [THIGH_R, THIGH_L] { out.push(Lump { bone: j, y0: 0.03, y1: b.thigh, side0: 0.086, side1: 0.060, front0: 0.088, front1: 0.062 }) }
+    for j in [SHIN_R, SHIN_L] {
+        out.push(Lump { bone: j, y0: 0.0, y1: 0.14, side0: 0.056, side1: 0.055, front0: 0.058, front1: 0.056, ahead: -0.006 })
+        out.push(Lump { bone: j, y0: 0.14, y1: b.shin, side0: 0.055, side1: 0.034, front0: 0.056, front1: 0.036, ahead: -0.004 })
+    }
+    out
+}
+/// Push `p` out of `l`, keeping `gap` between skin and cloth.
+@inline priv fn off_body(p: bloodshot.V3, l: Lump, t: bloodshot.Transform3D, gap: f32) -> bloodshot.V3 {
+    let d = p.sub(t.origin)
+    let y = d.dot(t.y)
+    if y < l.y0 - 0.12 || y > l.y1 + 0.12 { return p }
+    let x = d.dot(t.x) - l.out
+    let z = d.dot(t.z) - l.ahead
+    let mid = std.f32.clamp(y, l.y0, l.y1)
+    let u = (mid - l.y0) / (l.y1 - l.y0)
+    let rx = mix(l.side0, l.side1, u) + gap
+    let rz = mix(l.front0, l.front1, u) + gap
+    let ry = std.f32.min(rx, rz)
+    let e = y - mid
+    let k2 = (x / rx) * (x / rx) + (z / rz) * (z / rz) + (e / ry) * (e / ry)
+    if k2 >= 1.0 || k2 < 0.0025 { return p }
+    let s = 1.0 / std.f32.sqrt(k2)
+    t.origin.add(t.x.mul(x * s + l.out)).add(t.y.mul(mid + e * s)).add(t.z.mul(z * s + l.ahead))
+}
+
+/// One simulated garment.
+priv struct Cloth {
+    rest: Vec<bloodshot.V3>, skin: Skin, bind: Vec<bloodshot.Transform3D>, s: Smooth
+    long: Vec<f32>, wide: Vec<f32> // Rest lengths along edges and across folds.
+    mask: Vec<u8> // The kinds of skin each knot can meet.
+    over: Vec<u32> // The skin point under each knot in the bind pose.
+    hang: Vec<bloodshot.V3> // Offsets after hanging in the bind pose: where every replay starts.
+    crease: Vec<f32> // Height of the pulls that run up from the armpit.
+    rim: Vec<u32> // Three knots in a row along every open edge.
+    stitch: Vec<u32> // The same along the seams.
+    iron: Vec<f32> // How much of the small folds the cloth gives up, 0 to 1.
+    free: Vec<f32>, sway: Vec<f32>, touch: Vec<u32>, gap: Vec<f32>, seed: Vec<f32>
+    shells: Vec<Shell>
+}
+/// Carry rest points with the skeleton. Also returns the turn of each point.
+priv fn carried(rest: [bloodshot.V3], skin: Skin, m: [Dual]) -> (Vec<bloodshot.V3>, Vec<Quat>) {
+    let out: Vec<bloodshot.V3> = []
+    let turn: Vec<Quat> = []
+    out.reserve(rest.len)
+    turn.reserve(rest.len)
+    for i in 0..rest.len {
+        let lead = m[skin.joint[i * 4].to_u64()].r
+        let rv = v(0.0, 0.0, 0.0)
+        let rw: f32 = 0.0
+        let dv = v(0.0, 0.0, 0.0)
+        let dw: f32 = 0.0
+        for k in 0..4 {
+            let g = skin.weight[i * 4 + k]
+            if g <= 0.0 { continue }
+            let q = m[skin.joint[i * 4 + k].to_u64()]
+            let s = if lead.v.dot(q.r.v) + lead.w * q.r.w < 0.0 { -g } else { g }
+            rv = rv.add(q.r.v.mul(s))
+            rw += q.r.w * s
+            dv = dv.add(q.d.v.mul(s))
+            dw += q.d.w * s
+        }
+        let l = 1.0 / std.f32.sqrt(rv.dot(rv) + rw * rw)
+        let r = Quat { v: rv.mul(l), w: rw * l }
+        let d = Quat { v: dv.mul(l), w: dw * l }
+        out.push(qturn(r, rest[i]).add(d.v.mul(r.w).sub(r.v.mul(d.w)).add(r.v.cross(d.v)).mul(2.0)))
+        turn.push(r)
+    }
+    (move out, move turn)
+}
+
+/// The poses one frame needs: both ends of the exposure, 40 and 80 ms before it opens, and the recent past.
+/// The past lies on a fixed grid of times, so that neighbouring frames replay the same history.
+priv struct Moment {
+    open: Vec<bloodshot.Transform3D>, close: Vec<bloodshot.Transform3D>, back40: Vec<bloodshot.Transform3D>, back80: Vec<bloodshot.Transform3D>, t_open: u64, t_close: u64
+    past: Vec<bloodshot.Transform3D> // BONES a step, up to the step after the opening.
+    late: u64 // The second replay starts at this step.
+    fresh: f32 // Its share in the result.
+    u0: f32, u1: f32 // Both ends of the exposure, in steps from the last but one.
+    counter: bool // The visitor in the shot of his counter.
+    mend: bool // A shot in which the layers cross where the camera looks.
+}
+/// Film time of the shot of the visitor's counter: frames 568 to 587.
+priv const COUNTER_IN: u64 = 18_917_000_000
+priv const COUNTER_OUT: u64 = 19_583_000_000
+/// Whole shots only, in film frames, so that nothing jumps inside one.
+priv fn mended(home: bool, t_open: u64) -> bool {
+    let f = (t_open + 5_000_000) * 30 / 1_000_000_000
+    if home { (f >= 426 && f < 465) || (f >= 498 && f < 547) || (f >= 603 && f < 618) || (f >= 648 && f < 695) } else { f >= 618 && f < 648 }
+}
+/// Steps a second of the cloth, and steps between the starts of two replays.
+priv const CLOTH_HZ: f32 = 60.0
+priv const SPAN: u64 = 24
+priv fn moment(p: Player, w0: f32, w1: f32, t_open: u64, t_close: u64) -> Moment {
+    let step = std.f32.max(w0, 0.0) * CLOTH_HZ + 0.0001
+    let m = step.to_u64()
+    let into = m % SPAN
+    let steps = into + 2 * SPAN + 2
+    let past: Vec<bloodshot.Transform3D> = []
+    past.reserve(steps * BONES)
+    for i in 0..steps {
+        let w = (m.to_f32() + 1.0 - (steps - 1 - i).to_f32()) / CLOTH_HZ
+        for q in bones_at(p, std.f32.max(w, 0.0)) { past.push(q) }
+    }
+    let u0 = step - m.to_f32()
+    let u1 = u0 + (w1 - w0) * CLOTH_HZ
+    let x = (into.to_f32() + u0) / SPAN.to_f32()
+    Moment {
+        open: bones_at(p, w0), close: bones_at(p, w1), back40: bones_at(p, std.f32.max(w0 - 0.04, 0.0)), back80: bones_at(p, std.f32.max(w0 - 0.08, 0.0)), t_open, t_close
+        past: move past, late: SPAN, fresh: x * x * (3.0 - 2.0 * x), u0, u1
+        counter: p.side.f < 0.0 && t_open > COUNTER_IN && t_open < COUNTER_OUT
+        mend: mended(p.side.f > 0.0, t_open)
+    }
+}
+
+/// A settled garment that another one lies on, sorted into cells for quick search.
+priv struct Under { p: Vec<bloodshot.V3>, n: Vec<bloodshot.V3>, start: Vec<u32>, item: Vec<u32>, lo: bloodshot.V3, w: u64, h: u64, d: u64 }
+priv const CELL: f32 = 0.04
+priv fn bare() -> Under { Under { p: [], n: [], start: [], item: [], lo: v(0.0, 0.0, 0.0), w: 0, h: 0, d: 0 } }
+priv fn under(move p: Vec<bloodshot.V3>, move n: Vec<bloodshot.V3>) -> Under {
+    let lo = p[0]
+    let hi = p[0]
+    for q in p {
+        lo = v(std.f32.min(lo.x, q.x), std.f32.min(lo.y, q.y), std.f32.min(lo.z, q.z))
+        hi = v(std.f32.max(hi.x, q.x), std.f32.max(hi.y, q.y), std.f32.max(hi.z, q.z))
+    }
+    let w = ((hi.x - lo.x) / CELL).to_u64() + 1
+    let h = ((hi.y - lo.y) / CELL).to_u64() + 1
+    let d = ((hi.z - lo.z) / CELL).to_u64() + 1
+    let cell: Vec<u32> = []
+    let start: Vec<u32> = []
+    for _ in 0..w * h * d + 1 { start.push(0u32) }
+    for q in p {
+        let r = q.sub(lo).mul(1.0 / CELL)
+        let k = (r.x.to_u64() * h + r.y.to_u64()) * d + r.z.to_u64()
+        cell.push(k.to_u32())
+        start[k + 1] += 1u32
+    }
+    for k in 0..w * h * d { start[k + 1] += start[k] }
+    let fill = start.clone()
+    let item: Vec<u32> = []
+    for _ in 0..p.len() { item.push(0u32) }
+    for i in 0..p.len() { let k = cell[i].to_u64(); item[fill[k].to_u64()] = i.to_u32(); fill[k] += 1u32 }
+    Under { p: move p, n: move n, start: move start, item: move item, lo, w, h, d }
+}
+priv fn lower(a: f32) -> u64 { std.f32.max(a - 1.0, 0.0).to_u64() }
+/// Lift `x` above the garment beneath it. The planes of the points around it are blended, so the lift is smooth.
+priv fn over(u: Under, x: bloodshot.V3, gap: f32) -> bloodshot.V3 {
+    let r = x.sub(u.lo).mul(1.0 / CELL)
+    if r.x < -1.0 || r.y < -1.0 || r.z < -1.0 { return x }
+    let push: f32 = 0.0
+    let dir = v(0.0, 0.0, 0.0)
+    let sum: f32 = 0.0
+    for i in lower(r.x)..std.num.min((r.x + 2.0).to_u64(), u.w) { for j in lower(r.y)..std.num.min((r.y + 2.0).to_u64(), u.h) {
+        for k in lower(r.z)..std.num.min((r.z + 2.0).to_u64(), u.d) {
+            let c = (i * u.h + j) * u.d + k
+            for m in u.start[c].to_u64()..u.start[c + 1].to_u64() {
+                let q = u.item[m].to_u64()
+                let e = x.sub(u.p[q])
+                let l = e.dot(e)
+                if l > CELL * CELL { continue }
+                let g = std.f32.exp(-l / 0.00022)
+                sum += g
+                dir = dir.add(u.n[q].mul(g))
+                push += g * e.dot(u.n[q])
+            }
+        }
+    } }
+    if sum < 1.0e-5 { return x }
+    let depth = push / sum
+    let l = dir.length()
+    if depth >= gap || l < 1.0e-6 { return x }
+    // Between two limbs that face each other the push fades out, and so it does at the end of the reach.
+    x.add(dir.mul((gap - depth) / l * step3(0.25, 0.75, l / sum) * ui.clamp01(sum * 20.0)))
+}
+
+priv fn touch_all(c: Cloth, body: [Lump], at: Moment, below: Under, flesh: Under, mut x: Vec<bloodshot.V3>) {
+    for i in 0..x.len() {
+        let bits = c.touch[i]
+        for k in 0..body.len {
+            if (bits >> k.to_u32()) & 1u32 == 0u32 { continue }
+            x[i] = eased(x[i], off_body(x[i], body[k], at.open[body[k].bone], c.gap[i]))
+        }
+        if flesh.w > 0 { x[i] = eased(x[i], over(flesh, x[i], 0.0075)) }
+        if below.w > 0 && c.rest[i].y < 1.20 { x[i] = eased(x[i], over(below, x[i], 0.0105)) }
+    }
+}
+
+/// The skeleton as loose cloth feels it: a sleeve swings with the arm, but the arm turns inside it.
+priv fn loosely(bind: [bloodshot.Transform3D], pose: [bloodshot.Transform3D]) -> Vec<bloodshot.Transform3D> {
+    let out: Vec<bloodshot.Transform3D> = []
+    for j in 0..bind.len { out.push(pose[j]) }
+    let turn_of = motions(bind, pose)
+    let c = turn_of[CHEST].r
+    let home = Quat { v: c.v.mul(-1.0), w: c.w }
+    for j in [ARM_R, ARM_L] {
+        let axis = bind[j].y
+        let q = qmul(home, turn_of[j].r)
+        let a = 2.0 * std.f32.atan2(q.v.dot(axis), q.w)
+        if a > std.f32.PI { a -= std.f32.TAU }
+        if a < -std.f32.PI { a += std.f32.TAU }
+        // Undo most of the turn, and none of it near the half turn where its side is undecided.
+        let undo = -0.70 * a * step3(3.1, 2.3, std.f32.abs(a))
+        let t = Quat { v: axis.mul(std.f32.sin(undo * 0.5)), w: std.f32.cos(undo * 0.5) }
+        let g = qmul(c, qmul(q, t))
+        out[j] = bloodshot.Transform3D { x: qturn(g, bind[j].x), y: qturn(g, bind[j].y), z: qturn(g, bind[j].z), origin: pose[j].origin }
+    }
+    out
+}
+
+/// Even out how far the drape strays from the skeleton between neighbours, `passes` times.
+priv fn calm(c: Cloth, x0: [bloodshot.V3], mut x: Vec<bloodshot.V3>, passes: u64) {
+    let nv = x.len()
+    let off: Vec<bloodshot.V3> = []
+    for i in 0..nv { off.push(x[i].sub(x0[i])) }
+    for _ in 0..passes {
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..nv { sum.push(v(0.0, 0.0, 0.0)); deg.push(0.0) }
+        for e in 0..c.long.len() {
+            let a = c.s.pair[e * 2].to_u64()
+            let b = c.s.pair[e * 2 + 1].to_u64()
+            sum[a] = sum[a].add(off[b]); deg[a] += 1.0
+            sum[b] = sum[b].add(off[a]); deg[b] += 1.0
+        }
+        for i in 0..nv { off[i] = off[i].lerp(sum[i].mul(1.0 / std.f32.max(deg[i], 1.0)), c.iron[i] * c.free[i]) }
+    }
+    for i in 0..nv { x[i] = x0[i].add(off[i]) }
+}
+
+/// Settle the garment on the body: lag, weight, stretch, folds and contact, always from the same start.
+priv fn settle(c: Cloth, body: [Lump], at: Moment, below: Under, flesh: Under) -> (Vec<bloodshot.V3>, Vec<bloodshot.V3>) {
+    let bind = c.bind.view_of()
+    let (x0, turn) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, at.open.view_of()).view_of()).view_of())
+    let (x1, _) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, at.back40.view_of()).view_of()).view_of())
+    let (x2, _) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, at.back80.view_of()).view_of()).view_of())
+    let (e0, turn1) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, at.close.view_of()).view_of()).view_of())
+    let n0 = normals_of(c.s.tri.view_of(), smoothed(c.s, x0.view_of()).view_of())
+    let x: Vec<bloodshot.V3> = []
+    let nv = c.rest.len()
+    x.reserve(nv)
+    for i in 0..nv {
+        let vel = x0[i].sub(x1[i])
+        let acc = vel.sub(x1[i].sub(x2[i]))
+        let lag = vel.mul(-0.10).sub(acc.mul(0.45))
+        let l = lag.length()
+        let cap: f32 = 0.055
+        // Saturate smoothly so a whip of the arm cannot throw the cloth away.
+        let keep = c.sway[i] * cap / (cap + l)
+        x.push(x0[i].add(lag.mul(keep)).add(n0[i].mul(c.seed[i])))
+    }
+    let ne = c.long.len()
+    let nf = c.wide.len()
+    let turns: u64 = 26
+    for it in 0..turns {
+        for i in 0..nv { x[i] = v(x[i].x, x[i].y - 0.0007 * c.free[i], x[i].z) }
+        for j in 0..ne {
+            let e = if it % 2 == 0 { j } else { ne - 1 - j }
+            let a = c.s.pair[e * 2].to_u64()
+            let b = c.s.pair[e * 2 + 1].to_u64()
+            let wa = c.free[a]
+            let wb = c.free[b]
+            let w = wa + wb
+            if w <= 0.0 { continue }
+            let d = x[b].sub(x[a])
+            let l = d.length()
+            if l < 1.0e-6 { continue }
+            let k = (l - c.long[e]) / (l * w) * (if l > c.long[e] { 0.9 } else { 0.6 })
+            x[a] = x[a].add(d.mul(k * wa))
+            x[b] = x[b].sub(d.mul(k * wb))
+        }
+        for e in 0..nf {
+            let a = c.s.fold[e * 2].to_u64()
+            let b = c.s.fold[e * 2 + 1].to_u64()
+            let wa = c.free[a]
+            let wb = c.free[b]
+            let w = wa + wb
+            if w <= 0.0 { continue }
+            let d = x[b].sub(x[a])
+            let l = d.length()
+            if l < 1.0e-6 { continue }
+            let k = (l - c.wide[e]) / (l * w) * 0.55
+            x[a] = x[a].add(d.mul(k * wa))
+            x[b] = x[b].sub(d.mul(k * wb))
+        }
+        if it % 2 == 1 { touch_all(c, body, at, below, flesh, mut x) }
+    }
+    // Knit has body: it keeps the broad folds and irons out the small ones.
+    for _ in 0..2 {
+        calm(c, x0.view_of(), mut x, 4)
+        for _ in 0..2 { touch_all(c, body, at, below, flesh, mut x) }
+    }
+    calm(c, x0.view_of(), mut x, 1)
+    for _ in 0..3 { touch_all(c, body, at, below, flesh, mut x) }
+    // The shutter is short: the same drape rides the skeleton to the close.
+    let y: Vec<bloodshot.V3> = []
+    y.reserve(nv)
+    for i in 0..nv {
+        let back = qturn(Quat { v: turn[i].v.mul(-1.0), w: turn[i].w }, x[i].sub(x0[i]))
+        y.push(e0[i].add(qturn(turn1[i], back)))
+    }
+    (move x, move y)
+}
+/// The body as cloth meets it: thinned skin points, each with its neighbours.
+priv const NONE: u32 = 0xFFFF_FFFFu32
+priv const NEAR: u64 = 20
+priv fn neighbours(p: [bloodshot.V3]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    out.reserve(p.len * NEAR)
+    for i in 0..p.len {
+        let best: [f32; 20] = [9.0; 20]
+        let who: [u32; 20] = [i.to_u32(); 20]
+        for j in 0..p.len {
+            let d = p[j].sub(p[i])
+            let l = d.dot(d)
+            if l >= best[NEAR - 1] { continue }
+            let at = NEAR - 1
+            while at > 0 && best[at - 1] > l { best[at] = best[at - 1]; who[at] = who[at - 1]; at -= 1 }
+            best[at] = l
+            who[at] = j.to_u32()
+        }
+        for q in who { out.push(q) }
+    }
+    out
+}
+/// Walk from skin point `h` to the one nearest to `x`.
+@inline priv fn walk(near: [u32], kind: [u8], mask: u8, p: [bloodshot.V3], x: bloodshot.V3, h: u32, hops: u64) -> u32 {
+    let at = h
+    for _ in 0..hops {
+        let from = at.to_u64() * NEAR
+        let best: f32 = 9.0
+        let to = at
+        for k in 0..NEAR {
+            let j = near[from + k]
+            if kind[j.to_u64()] & mask == 0u8 { continue }
+            let d = p[j.to_u64()].sub(x)
+            let l = d.dot(d)
+            if l < best { best = l; to = j }
+        }
+        if to == at { break }
+        at = to
+    }
+    at
+}
+/// The skin under `x`: its height over it, and the way out.
+@inline priv fn skin_under(near: [u32], kind: [u8], mask: u8, p: [bloodshot.V3], n: [bloodshot.V3], x: bloodshot.V3, h: u32) -> (f32, bloodshot.V3) {
+    let from = h.to_u64() * NEAR
+    let sum: f32 = 1.0e-9
+    let up: f32 = 0.0
+    let dir = v(0.0, 0.0, 0.0)
+    let first = p[h.to_u64()].sub(x)
+    let reach = std.f32.max(first.dot(first) * 1.7, 0.0009)
+    for k in 0..NEAR {
+        let j = near[from + k].to_u64()
+        if kind[j] & mask == 0u8 { continue }
+        let d = x.sub(p[j])
+        let g = 1.0 - d.dot(d) / reach
+        if g <= 0.0 { continue }
+        let w = g * g
+        sum += w
+        up += w * d.dot(n[j])
+        dir = dir.add(n[j].mul(w))
+    }
+    (up / sum, dir.mul(1.0 / std.f32.max(dir.length(), 1.0e-6)))
+}
+
+/// Replay the cloth from step `from` to the end. Its state is the offset from the skeleton, seen in the turning frame
+/// of each point, so a fast arm carries its sleeve and only the inertia is simulated. Returns the last two states.
+priv fn replay(c: Cloth, hide: Hide, worn: [f32], start: [bloodshot.V3], past: [bloodshot.Transform3D], from: u64) -> (Vec<bloodshot.V3>, Vec<bloodshot.V3>) {
+    let nv = c.rest.len()
+    let steps = past.len / BONES
+    let bind = c.bind.view_of()
+    let near = hide.near.view_of()
+    let kind = hide.kind.view_of()
+    let off: Vec<bloodshot.V3> = []
+    let go: Vec<bloodshot.V3> = []
+    let foot: Vec<u32> = []
+    let x: Vec<bloodshot.V3> = []
+    for i in 0..nv { off.push(start[i]); go.push(v(0.0, 0.0, 0.0)); foot.push(c.over[i]); x.push(start[i]) }
+    let before = off.clone()
+    let s1: Vec<bloodshot.V3> = []
+    let s2: Vec<bloodshot.V3> = []
+    let dt2 = 1.0 / (CLOTH_HZ * CLOTH_HZ)
+    let ne = c.long.len()
+    let nf = c.wide.len()
+    for t in from..steps {
+        let pose = past[t * BONES..(t + 1) * BONES]
+        let (s, turn) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, pose).view_of()).view_of())
+        let body = skinned(hide.mesh, hide.skin, motions(hide.bind.view_of(), pose).view_of())
+        let bp: Vec<bloodshot.V3> = []
+        let bn: Vec<bloodshot.V3> = []
+        bp.reserve(body.len())
+        bn.reserve(body.len())
+        for q in body { bp.push(q.point); bn.push(q.normal) }
+        for i in 0..nv {
+            let f = c.free[i]
+            let tail = step3(1.12, 0.92, c.rest[i].y)
+            let pull = v(0.0, -6.5 - 3.3 * tail, 0.0)
+            if t >= from + 2 {
+                let acc = s[i].sub(s1[i].mul(2.0)).add(s2[i]).mul(1.0 / dt2)
+                let l = acc.length()
+                pull = pull.sub(acc.mul((if c.mask[i] == 1u8 { 0.4 } else { 0.8 - 0.35 * tail }) * 40.0 / (40.0 + l)))
+            }
+            x[i] = s[i].add(qturn(turn[i], off[i].add(go[i].mul((0.93 - 0.05 * tail) * f)))).add(pull.mul(dt2 * f))
+            // Cloth that has sunk in must come out where it went in: only free cloth looks for new skin.
+            let (sunk, _) = skin_under(near, kind, c.mask[i], bp.view_of(), bn.view_of(), x[i], foot[i])
+            if sunk > -0.002 { foot[i] = walk(near, kind, c.mask[i], bp.view_of(), x[i], foot[i], 3) }
+        }
+        for it in 0..5 {
+            for j in 0..ne {
+                let e = if it % 2 == 0 { j } else { ne - 1 - j }
+                let a = c.s.pair[e * 2].to_u64()
+                let b = c.s.pair[e * 2 + 1].to_u64()
+                let wa = c.free[a]
+                let wb = c.free[b]
+                let w = wa + wb
+                if w <= 0.0 { continue }
+                let d = x[b].sub(x[a])
+                let l = d.length()
+                if l < 1.0e-6 { continue }
+                let g = (l - c.long[e]) / (l * w) * (if l > c.long[e] { 0.95 } else { 0.75 })
+                x[a] = x[a].add(d.mul(g * wa))
+                x[b] = x[b].sub(d.mul(g * wb))
+            }
+            if it % 2 == 1 { for e in 0..nf {
+                let a = c.s.fold[e * 2].to_u64()
+                let b = c.s.fold[e * 2 + 1].to_u64()
+                let w = c.free[a] + c.free[b]
+                if w <= 0.0 { continue }
+                let d = x[b].sub(x[a])
+                let l = d.length()
+                if l < 1.0e-6 { continue }
+                let g = (l - c.wide[e]) / (l * w) * 0.065
+                x[a] = x[a].add(d.mul(g * c.free[a]))
+                x[b] = x[b].sub(d.mul(g * c.free[b]))
+            } }
+            // The double fold of a hem bends in long curves only.
+            for e in 0..c.rim.len() / 3 {
+                let a = c.rim[e * 3].to_u64()
+                let i = c.rim[e * 3 + 1].to_u64()
+                let b = c.rim[e * 3 + 2].to_u64()
+                if c.free[i] <= 0.0 { continue }
+                let d = x[a].add(x[b]).mul(0.5).sub(x[i]).sub(qturn(turn[i], c.rest[a].add(c.rest[b]).mul(0.5).sub(c.rest[i])))
+                x[i] = x[i].add(d.mul(0.30))
+                x[a] = x[a].sub(d.mul(0.15 * c.free[a]))
+                x[b] = x[b].sub(d.mul(0.15 * c.free[b]))
+            }
+            if it % 2 == 0 { for i in 0..nv {
+                let (up, out) = skin_under(near, kind, c.mask[i], bp.view_of(), bn.view_of(), x[i], foot[i])
+                let need = c.gap[i]
+                if worn.len > 0 && c.rest[i].y < 1.20 {
+                    let from = foot[i].to_u64() * NEAR
+                    let most: f32 = 0.0
+                    for q in 0..7 { most += worn[near[from + q].to_u64()] }
+                    need = std.f32.max(need, std.f32.min(most / 7.0, 0.012))
+                }
+                if up < need { x[i] = x[i].add(out.mul(std.f32.min(need - up, 0.03))) }
+            } }
+        }
+        if t + 1 == steps { before = off.clone() }
+        for i in 0..nv {
+            let now = qturn(Quat { v: turn[i].v.mul(-1.0), w: turn[i].w }, x[i].sub(s[i]))
+            // A tether, for the wildest swings.
+            let l = now.length()
+            if l > 0.10 { now = now.mul(0.10 / l) }
+            let step = now.sub(off[i])
+            let (up, _) = skin_under(near, kind, c.mask[i], bp.view_of(), bn.view_of(), x[i], foot[i])
+            // Cloth that lies on the skin grips it.
+            let slip: f32 = if up < c.gap[i] + 0.0015 { 0.45 } else { 1.0 }
+            let far = step.length() * slip
+            go[i] = step.mul(slip * (if far > 0.02 { 0.02 / far } else { 1.0 }))
+            off[i] = now
+        }
+        s2 = move s1
+        s1 = move s
+    }
+    (move before, move off)
+}
+/// How far the shorts stand off each skin point, with room for the shirt.
+priv fn padding(h: Hide, flesh: Under, u: Under) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..flesh.p.len() {
+        out.push(0.0)
+        if h.kind[i] == 1u8 { continue }
+        let p = flesh.p[i]
+        let n = flesh.n[i]
+        let r = p.sub(u.lo).mul(1.0 / CELL)
+        if r.x < -1.0 || r.y < -1.0 || r.z < -1.0 { continue }
+        let most: f32 = 0.0
+        for a in lower(r.x)..std.num.min((r.x + 2.0).to_u64(), u.w) { for b in lower(r.y)..std.num.min((r.y + 2.0).to_u64(), u.h) {
+            for l in lower(r.z)..std.num.min((r.z + 2.0).to_u64(), u.d) {
+                let c = (a * u.h + b) * u.d + l
+                for m in u.start[c].to_u64()..u.start[c + 1].to_u64() {
+                    let e = u.p[u.item[m].to_u64()].sub(p)
+                    let up = e.dot(n)
+                    if up < 0.0 || up > 0.05 || e.dot(e) - up * up > 0.00015 { continue }
+                    most = std.f32.max(most, up + 0.006)
+                }
+            }
+        } }
+        out[i] = most
+    }
+    // Even it out over the skin, never below what the shorts need by much.
+    for _ in 0..3 {
+        let was = out.clone()
+        for i in 0..out.len() {
+            if h.kind[i] == 1u8 { continue }
+            let sum: f32 = 0.0
+            for q in 0..NEAR { sum += was[h.near[i * NEAR + q].to_u64()] }
+            out[i] = std.f32.max(sum / NEAR.to_f32(), was[i] * 0.85)
+        }
+    }
+    out
+}
+/// The simulated drape at both ends of the exposure.
+priv fn draped(c: Cloth, hide: Hide, worn: [f32], at: Moment) -> (Vec<bloodshot.V3>, Vec<bloodshot.V3>) {
+    let (a0, a1) = replay(c, hide, worn, c.hang.view_of(), at.past.view_of(), 0)
+    let (b0, b1) = replay(c, hide, worn, c.hang.view_of(), at.past.view_of(), at.late)
+    let bind = c.bind.view_of()
+    let (s0, t0) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, at.open.view_of()).view_of()).view_of())
+    let (s1, t1) = carried(c.rest.view_of(), c.skin, motions(bind, loosely(bind, at.close.view_of()).view_of()).view_of())
+    let x: Vec<bloodshot.V3> = []
+    let y: Vec<bloodshot.V3> = []
+    for i in 0..c.rest.len() {
+        let p = a0[i].lerp(b0[i], at.fresh)
+        let q = a1[i].lerp(b1[i], at.fresh)
+        x.push(s0[i].add(qturn(t0[i], p.lerp(q, at.u0))))
+        y.push(s1[i].add(qturn(t1[i], p.lerp(q, at.u1))))
+    }
+    (move x, move y)
+}
+/// An arm across the chest: the outer face of the sleeve lies over the trunk panel, and the panel gives way under it.
+priv fn layered(c: Cloth, mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    let n = knot_normals(c, a.view_of())
+    // 1 right sleeve, 2 left sleeve, 0 trunk; seams belong to the trunk.
+    let on: Vec<u8> = []
+    for i in 0..a.len() { on.push(if c.rest[i].z > 0.0 { 1u8 } else { 2u8 }) }
+    for t in 0..c.s.part.len() / 4 { if c.s.part[t * 4] & 1u8 == 0u8 { for q in 0..3 { on[c.s.tri[t * 12 + q * 3].to_u64()] = 0u8 } } }
+    for side in 1u8..3u8 {
+        for turn in 0..2 {
+            // First the panel sinks behind the sleeve, then the sleeve rises over what is left.
+            let mine = if turn == 0 { 0u8 } else { side }
+            let p: Vec<bloodshot.V3> = []
+            let pn: Vec<bloodshot.V3> = []
+            let from: Vec<bloodshot.V3> = []
+            for i in 0..a.len() { if on[i] == side - mine { p.push(a[i]); pn.push(n[i]); from.push(c.rest[i]) } }
+            let other = under(move p, move pn)
+            let move_by: Vec<bloodshot.V3> = []
+            for i in 0..a.len() {
+                move_by.push(v(0.0, 0.0, 0.0))
+                if on[i] != mine { continue }
+                let to = a[i]
+                for _ in 0..2 { to = if turn == 0 { slid(other, from.view_of(), c.rest[i], to, n[i], -0.007, 0.07) } else { slid(other, from.view_of(), c.rest[i], to, n[i], 0.004, 0.05) } }
+                let d = to.sub(a[i])
+                move_by[i] = d.mul(0.040 / (0.040 + std.f32.max(d.length() - 0.020, 0.0)))
+            }
+            for _ in 0..3 {
+                let sum: Vec<bloodshot.V3> = []
+                let deg: Vec<f32> = []
+                for _ in 0..a.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(1.0e-6) }
+                for e in 0..c.long.len() {
+                    let i = c.s.pair[e * 2].to_u64()
+                    let j = c.s.pair[e * 2 + 1].to_u64()
+                    sum[i] = sum[i].add(move_by[j]); deg[i] += 1.0
+                    sum[j] = sum[j].add(move_by[i]); deg[j] += 1.0
+                }
+                for i in 0..a.len() { if on[i] == mine { move_by[i] = move_by[i].lerp(sum[i].mul(1.0 / deg[i]), 0.5) } }
+            }
+            for i in 0..a.len() { if on[i] == mine { a[i] = a[i].add(move_by[i]); b[i] = b[i].add(move_by[i]) } }
+        }
+    }
+}
+/// Lift `x` out of the garment beneath, however deep it lies. Only what faces `away` from the body counts.
+priv fn clear_of(u: Under, x: bloodshot.V3, away: bloodshot.V3, gap: f32, soft: f32) -> bloodshot.V3 {
+    let r = x.sub(u.lo).mul(1.0 / CELL)
+    if r.x < -2.0 || r.y < -2.0 || r.z < -2.0 { return x }
+    let push: f32 = 0.0
+    let sum: f32 = 0.0
+    let dir = v(0.0, 0.0, 0.0)
+    for i in lower(r.x - 1.0)..std.num.min((r.x + 3.0).to_u64(), u.w) { for j in lower(r.y - 1.0)..std.num.min((r.y + 3.0).to_u64(), u.h) {
+        for k in lower(r.z - 1.0)..std.num.min((r.z + 3.0).to_u64(), u.d) {
+            let c = (i * u.h + j) * u.d + k
+            for m in u.start[c].to_u64()..u.start[c + 1].to_u64() {
+                let q = u.item[m].to_u64()
+                let face = u.n[q].dot(away)
+                if face < 0.1 { continue }
+                let e = x.sub(u.p[q])
+                let g = std.f32.exp(-e.dot(e) / soft) * step3(0.1, 0.5, face)
+                sum += g
+                dir = dir.add(u.n[q].mul(g))
+                push += g * e.dot(u.n[q])
+            }
+        }
+    } }
+    let l = dir.length()
+    if sum < 1.0e-5 || l < 1.0e-6 { return x }
+    let deep = gap - push / sum
+    if deep <= 0.0 { return x }
+    x.add(dir.mul(deep / l * ui.clamp01(sum * 20.0)))
+}
+/// Part the layers for good: sleeve over trunk, cuff over arm, and the tail in one sheet outside the shorts.
+priv fn parted(c: Cloth, below: Under, flesh: Under, mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    for _ in 0..2 { layered(c, mut a, mut b) }
+    let was = a.clone()
+    let edge: Vec<bool> = []
+    let tail: Vec<f32> = []
+    let cuff: Vec<f32> = []
+    for i in 0..a.len() {
+        edge.push(false)
+        tail.push(step3(1.05, 0.95, c.rest[i].y))
+        cuff.push(0.0)
+    }
+    for e in 0..c.rim.len() / 3 {
+        let i = c.rim[e * 3 + 1].to_u64()
+        edge[i] = true
+        if c.rest[i].y > 1.05 && std.f32.abs(c.rest[i].z) > 0.20 { cuff[i] = 1.0 }
+    }
+    // The cuff takes the cloth next to it along.
+    for _ in 0..3 {
+        let next = cuff.clone()
+        for e in 0..c.long.len() {
+            let i = c.s.pair[e * 2].to_u64()
+            let j = c.s.pair[e * 2 + 1].to_u64()
+            next[i] = std.f32.max(next[i], cuff[j] * 0.75)
+            next[j] = std.f32.max(next[j], cuff[i] * 0.75)
+        }
+        cuff = move next
+    }
+    let mid = v(0.0, 0.0, 0.0)
+    let count: f32 = 0.0
+    for i in 0..a.len() { if c.rest[i].y < 1.0 { mid = mid.add(a[i]); count += 1.0 } }
+    mid = mid.mul(1.0 / count)
+    for turn in 0..36 {
+        // The hem line first, or it stays doubled back on itself.
+        for _ in 0..4 {
+            let go: Vec<bloodshot.V3> = []
+            for e in 0..c.rim.len() / 3 { go.push(a[c.rim[e * 3].to_u64()].add(a[c.rim[e * 3 + 2].to_u64()]).mul(0.5).sub(a[c.rim[e * 3 + 1].to_u64()]).mul(0.6)) }
+            for e in 0..c.rim.len() / 3 {
+                let i = c.rim[e * 3 + 1].to_u64()
+                a[i] = a[i].add(go[e].mul(std.f32.max(tail[i], if turn < 6 { 0.5 * cuff[i] } else { 0.0 })))
+            }
+        }
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..a.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(1.0e-6) }
+        for e in 0..c.long.len() {
+            let i = c.s.pair[e * 2].to_u64()
+            let j = c.s.pair[e * 2 + 1].to_u64()
+            if !edge[i] || edge[j] { sum[i] = sum[i].add(a[j]); deg[i] += 1.0 }
+            if !edge[j] || edge[i] { sum[j] = sum[j].add(a[i]); deg[j] += 1.0 }
+        }
+        for i in 0..a.len() {
+            if tail[i] > 0.0 { a[i] = a[i].add(sum[i].mul(1.0 / deg[i]).sub(a[i]).mul(0.6 * tail[i])) }
+            if turn % 6 == 5 && c.rest[i].y < 1.03 { a[i] = clear_of(below, a[i], a[i].sub(mid).unit(), 0.0110, if turn < 36 - 12 { 0.0008 } else { 0.0003 }) }
+            if turn % 6 == 5 && cuff[i] > 0.0 { a[i] = a[i].lerp(over(flesh, a[i], 0.0110), cuff[i]) }
+        }
+    }
+    for _ in 0..4 { for i in 0..a.len() {
+        if c.rest[i].y < 1.03 { a[i] = clear_of(below, a[i], a[i].sub(mid).unit(), 0.0110, 0.0003) }
+        if cuff[i] > 0.0 { a[i] = a[i].lerp(over(flesh, a[i], 0.0110), cuff[i]) }
+    } }
+    for i in 0..a.len() { b[i] = b[i].add(a[i].sub(was[i])) }
+}
+/// Bent over his left hip the visitor folds the tail of his shirt onto itself: draw it flat there, outside the shorts.
+priv fn unfolded(c: Cloth, below: Under, mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    let was = a.clone()
+    let edge: Vec<bool> = []
+    for _ in 0..a.len() { edge.push(false) }
+    for e in 0..c.rim.len() / 3 { edge[c.rim[e * 3 + 1].to_u64()] = true }
+    for turn in 0..60 {
+        // The hem line first, or it stays doubled back on itself.
+        for _ in 0..6 {
+            let go: Vec<bloodshot.V3> = []
+            for e in 0..c.rim.len() / 3 { go.push(a[c.rim[e * 3].to_u64()].add(a[c.rim[e * 3 + 2].to_u64()]).mul(0.5).sub(a[c.rim[e * 3 + 1].to_u64()]).mul(0.6)) }
+            for e in 0..c.rim.len() / 3 {
+                let i = c.rim[e * 3 + 1].to_u64()
+                a[i] = a[i].add(go[e].mul(step3(1.06, 0.96, c.rest[i].y) * step3(0.02, -0.06, c.rest[i].z)))
+            }
+        }
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..a.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(1.0e-6) }
+        for e in 0..c.long.len() {
+            let i = c.s.pair[e * 2].to_u64()
+            let j = c.s.pair[e * 2 + 1].to_u64()
+            // The hem only evens out along itself, else it would creep up.
+            if !edge[i] || edge[j] { sum[i] = sum[i].add(a[j]); deg[i] += 1.0 }
+            if !edge[j] || edge[i] { sum[j] = sum[j].add(a[i]); deg[j] += 1.0 }
+        }
+        for i in 0..a.len() {
+            let q = c.rest[i]
+            let on = step3(1.06, 0.96, q.y) * step3(0.02, -0.06, q.z)
+            if on > 0.0 { a[i] = a[i].add(sum[i].mul(1.0 / deg[i]).sub(a[i]).mul(0.6 * on)) }
+        }
+        if turn % 8 == 7 { for i in 0..a.len() { if c.rest[i].y < 1.03 && c.rest[i].z < 0.02 { a[i] = eased(a[i], over(below, a[i], 0.0055)) } } }
+    }
+    for i in 0..a.len() { b[i] = b[i].add(a[i].sub(was[i])) }
+}
+/// Seams and hems even out along themselves, and take the cloth next to them along.
+priv fn straight(c: Cloth, mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    let by: Vec<bloodshot.V3> = []
+    let sewn_in: Vec<bool> = []
+    for _ in 0..a.len() { by.push(v(0.0, 0.0, 0.0)); sewn_in.push(false) }
+    for turn in 0..24 {
+        let line = if turn % 2 == 0 || turn > 9 { c.stitch.view_of() } else { c.rim.view_of() }
+        let go: Vec<bloodshot.V3> = []
+        for e in 0..line.len / 3 {
+            let i = line[e * 3 + 1].to_u64()
+            let l = line[e * 3].to_u64()
+            let r = line[e * 3 + 2].to_u64()
+            go.push(a[l].add(by[l]).add(a[r].add(by[r])).mul(0.5).sub(a[i].add(by[i])).mul(0.5))
+        }
+        for e in 0..line.len / 3 { let i = line[e * 3 + 1].to_u64(); by[i] = by[i].add(go[e]); sewn_in[i] = true }
+    }
+    for _ in 0..4 {
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..a.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(1.0e-6) }
+        for e in 0..c.long.len() {
+            let i = c.s.pair[e * 2].to_u64()
+            let j = c.s.pair[e * 2 + 1].to_u64()
+            sum[i] = sum[i].add(by[j]); deg[i] += 1.0
+            sum[j] = sum[j].add(by[i]); deg[j] += 1.0
+        }
+        for i in 0..a.len() { if !sewn_in[i] { by[i] = sum[i].mul(1.0 / deg[i]) } }
+    }
+    for i in 0..a.len() { a[i] = a[i].add(by[i]); b[i] = b[i].add(by[i]) }
+}
+/// Two layers of knit do not crease to a point: where the cloth is bent too sharply it opens into a rounder fold.
+priv fn softened(c: Cloth, mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    let edge: Vec<bool> = []
+    for _ in 0..a.len() { edge.push(false) }
+    for i in c.rim { edge[i.to_u64()] = true }
+    for _ in 0..SOFT_TURNS {
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..a.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(0.0) }
+        for e in 0..c.long.len() {
+            let i = c.s.pair[e * 2].to_u64()
+            let j = c.s.pair[e * 2 + 1].to_u64()
+            sum[i] = sum[i].add(a[j]); deg[i] += 1.0
+            sum[j] = sum[j].add(a[i]); deg[j] += 1.0
+        }
+        for i in 0..a.len() {
+            if edge[i] || deg[i] < 3.0 { continue }
+            let d = sum[i].mul(1.0 / deg[i]).sub(a[i])
+            let l = d.length()
+            let y = c.rest[i].y - 1.29
+            let z = std.f32.abs(c.rest[i].z) - 0.180
+            let most = SOFT_BEND * (1.0 - 0.7 * std.f32.exp(-(y * y + z * z) / 0.0100))
+            if l <= most { continue }
+            let go = d.mul(0.6 * (l - most) / l)
+            a[i] = a[i].add(go)
+            b[i] = b[i].add(go)
+        }
+    }
+}
+priv const SOFT_TURNS: u64 = 14
+priv const SOFT_BEND: f32 = 0.0016
+priv fn knot_normals(c: Cloth, x: [bloodshot.V3]) -> Vec<bloodshot.V3> {
+    let o: Vec<bloodshot.V3> = []
+    for _ in 0..x.len { o.push(v(0.0, 0.0, 0.0)) }
+    for t in 0..c.s.part.len() / 4 {
+        let i = c.s.tri[t * 12].to_u64()
+        let j = c.s.tri[t * 12 + 3].to_u64()
+        let k = c.s.tri[t * 12 + 6].to_u64()
+        let m = x[j].sub(x[i]).cross(x[k].sub(x[i]))
+        o[i] = o[i].add(m); o[j] = o[j].add(m); o[k] = o[k].add(m)
+    }
+    for i in 0..o.len() { o[i] = o[i].mul(1.0 / std.f32.max(o[i].length(), 1.0e-9)) }
+    o
+}
+/// `from` and `mine` are places on the pattern: cloth does not press on its own neighbourhood.
+/// Move cloth to `gap` over the layer `u` that faces the same way, or that far behind it when `gap` is negative.
+priv fn slid(u: Under, from: [bloodshot.V3], mine: bloodshot.V3, x: bloodshot.V3, face: bloodshot.V3, gap: f32, most: f32) -> bloodshot.V3 {
+    let r = x.sub(u.lo).mul(1.0 / CELL)
+    if r.x < -2.0 || r.y < -2.0 || r.z < -2.0 { return x }
+    let sum: f32 = 1.0e-9
+    let up: f32 = 0.0
+    let dir = v(0.0, 0.0, 0.0)
+    for i in lower(r.x - 1.0)..std.num.min((r.x + 3.0).to_u64(), u.w) { for j in lower(r.y - 1.0)..std.num.min((r.y + 3.0).to_u64(), u.h) {
+        for l in lower(r.z - 1.0)..std.num.min((r.z + 3.0).to_u64(), u.d) {
+            let c = (i * u.h + j) * u.d + l
+            for m in u.start[c].to_u64()..u.start[c + 1].to_u64() {
+                let q = u.item[m].to_u64()
+                let same = face.dot(u.n[q])
+                if same <= 0.0 { continue }
+                let apart = step3(0.05, 0.09, from[q].sub(mine).length())
+                if apart <= 0.0 { continue }
+                let e = x.sub(u.p[q])
+                let h = e.dot(u.n[q])
+                // Near in the plane of the layer, whatever the depth.
+                let g = std.f32.exp(-(e.dot(e) - 0.9 * h * h) / 0.00022) * step3(0.0, 0.35, same) * apart
+                sum += g
+                up += g * h
+                dir = dir.add(u.n[q].mul(g))
+            }
+        }
+    } }
+    let l = dir.length()
+    if l < 1.0e-6 { return x }
+    let deep = if gap > 0.0 { gap - up / sum } else { up / sum - gap }
+    if deep <= 0.0 { return x }
+    x.add(dir.mul((if gap > 0.0 { deep } else { -deep }) / l * step3(0.05, 0.40, sum) * (1.0 - step3(0.35 * most, most, deep))))
+}
+/// The drawn surface of a garment at both ends of the shutter, with its normals.
+priv struct Formed { a: Vec<bloodshot.V3>, b: Vec<bloodshot.V3>, na: Vec<bloodshot.V3>, nb: Vec<bloodshot.V3> }
+priv fn drape(c: Cloth, body: [Lump], at: Moment, below: Under, flesh: Under, hide: Hide, pad: [f32], mut scene: bloodshot.Scene3D) -> Under {
+    let f = formed(c, body, at, below, flesh, hide, pad)
+    for s in c.shells { wear(s, mut scene, f.a.view_of(), f.b.view_of(), f.na.view_of(), f.nb.view_of(), at.t_open, at.t_close) }
+    under(f.a.clone(), f.na.clone())
+}
+priv fn formed(c: Cloth, body: [Lump], at: Moment, below: Under, flesh: Under, hide: Hide, pad: [f32]) -> Formed {
+    let (a, b) = if below.w == 0 { settle(c, body, at, below, flesh) } else {
+        let (x, y) = draped(c, hide, pad, at)
+        softened(c, mut x, mut y)
+        // The shorts have settled on their own: lift the shirt off them, in the same way at both ends.
+        for i in 0..x.len() { if c.rest[i].y < 1.03 {
+            let was = x[i]
+            for _ in 0..3 { x[i] = eased(x[i], over(below, x[i], 0.0055)) }
+            y[i] = y[i].add(x[i].sub(was))
+        } else {
+            // In the creases of a lifted shoulder the nearest skin is not the only one.
+            let was = x[i]
+            let seam = c.mask[i] == 3u8 && c.rest[i].x < 0.0
+            for _ in 0..3 { x[i] = over(flesh, x[i], if seam { 0.0065 } else { 0.0025 }) }
+            y[i] = y[i].add(x[i].sub(was))
+        } }
+        (move x, move y)
+    }
+    if below.w > 0 { layered(c, mut a, mut b); straight(c, mut a, mut b)
+        // The straightened seams still lie on the skin.
+        for i in 0..a.len() { if c.rest[i].y >= 1.03 {
+            let was = a[i]
+            for _ in 0..3 { a[i] = over(flesh, a[i], 0.0035) }
+            b[i] = b[i].add(a[i].sub(was))
+        } }
+    }
+    if below.w > 0 && at.counter { unfolded(c, below, mut a, mut b) }
+    if below.w > 0 && at.mend { parted(c, below, flesh, mut a, mut b) }
+    let fa = smoothed(c.s, a.view_of())
+    let fb = smoothed(c.s, b.view_of())
+    let tri = c.s.tri.view_of()
+    let na = normals_of(tri, fa.view_of())
+    let nb = normals_of(tri, fb.view_of())
+    if c.crease.len() > 0 {
+        // The cloth is cut for arms at 45 degrees: the pulls deepen as an arm leaves that angle.
+        let right = tug(at, ARM_R)
+        let left = tug(at, ARM_L)
+        for i in 0..a.len() {
+            let h = c.crease[i] * (if c.rest[i].z > 0.0 { right } else { left })
+            a[i] = a[i].add(na[i].mul(h))
+            b[i] = b[i].add(nb[i].mul(h))
+        }
+        fa = smoothed(c.s, a.view_of())
+        fb = smoothed(c.s, b.view_of())
+        na = normals_of(tri, fa.view_of())
+        nb = normals_of(tri, fb.view_of())
+    }
+    Formed { a: move fa, b: move fb, na: move na, nb: move nb }
+}
+/// Press down what the garment above covers. Past its hem nothing moves.
+priv fn tucked(u: Under, x: bloodshot.V3, face: bloodshot.V3, far: f32, under_by: f32) -> bloodshot.V3 {
+    let r = x.sub(u.lo).mul(1.0 / CELL)
+    if r.x < -1.0 || r.y < -1.0 || r.z < -1.0 { return x }
+    let sum: f32 = 0.0
+    let up: f32 = 0.0
+    let best: f32 = 9.0
+    let dir = v(0.0, 0.0, 0.0)
+    for i in lower(r.x)..std.num.min((r.x + 2.0).to_u64(), u.w) { for j in lower(r.y)..std.num.min((r.y + 2.0).to_u64(), u.h) {
+        for l in lower(r.z)..std.num.min((r.z + 2.0).to_u64(), u.d) {
+            let c = (i * u.h + j) * u.d + l
+            for m in u.start[c].to_u64()..u.start[c + 1].to_u64() {
+                let q = u.item[m].to_u64()
+                if face.dot(u.n[q]) < 0.2 { continue }
+                let e = x.sub(u.p[q])
+                let d = e.dot(e)
+                let g = std.f32.exp(-d / 0.00022)
+                let h = e.dot(u.n[q])
+                best = std.f32.min(best, d - h * h)
+                sum += g
+                up += g * h
+                dir = dir.add(u.n[q].mul(g))
+            }
+        }
+    } }
+    let l = dir.length()
+    if sum < 1.0e-6 || l < 1.0e-6 { return x }
+    let deep = up / sum + under_by
+    if deep <= 0.0 { return x }
+    x.sub(dir.mul(deep / l * (1.0 - step3(0.4 * far, far, deep)) * (1.0 - step3(0.005, 0.011, std.f32.sqrt(std.f32.max(best, 0.0))))))
+}
+
+/// Keep the four strongest of the given (bone, weight) pairs.
+priv fn bond(mut s: Skin, w: [(u64, f32)]) {
+    let best: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let who: [u64; 4] = [w[0].0, w[0].0, w[0].0, w[0].0]
+    for q in w {
+        let g = q.1
+        let j = q.0
+        for k in 0..4 { if g > best[k] { let tg = best[k]; let tj = who[k]; best[k] = g; who[k] = j; g = tg; j = tj } }
+    }
+    let sum = std.f32.max(best[0] + best[1] + best[2] + best[3], 1.0e-6)
+    for k in 0..4 { s.joint.push(who[k].to_u8()); s.weight.push(best[k] / sum) }
+}
+
+priv struct Kit { shirt: Cloth, shorts: Cloth, extra: Vec<Worn>, body: Vec<Lump>, bind: Vec<bloodshot.Transform3D>, verts: u64, flesh: Hide, pad: Vec<f32> }
+/// The skin under the clothes, thinned out to what contact needs. Empty until `tried_on`.
+priv struct Hide { mesh: bloodshot.Mesh3D, skin: Skin, near: Vec<u32>, kind: Vec<u8>, bind: Vec<bloodshot.Transform3D> }
+/// A piece that only follows the bones: collar, shoes, socks.
+priv struct Worn { rest: Vec<bloodshot.V3>, skin: Skin, s: Smooth, shells: Vec<Shell> }
+
+priv fn picture(mut g: bloodshot.Geometry3D, name: str) -> bloodshot.Map3D needs { std.sys.Fs } fails { bloodshot.Error } {
+    let path = "assets/club/kit_${name}.png"
+    let bytes = try { std.sys.Fs.read(path)? } catch { _ => { fail bloodshot.err(.Io, "cannot read ${path}") } }
+    g.encoded_image(bytes.view_of())?.clamp()
+}
+priv fn jersey(ink: bloodshot.Map3D, relief: bloodshot.Map3D, loops: f32) -> bloodshot.Material3D {
+    // Polyester pique: a broad, weak highlight. The light edge comes from the fuzz, not from a gloss on the print.
+    bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), albedo_map: ink, normal_map: relief, normal_strength: 2.0, roughness: 0.66
+        grain: .Knit, texture_scale: loops, texture_strength: 0.32, diffuse_roughness: 0.45, diffuse_transmission: 0.14
+        fuzz_weight: 0.02, fuzz_roughness: 0.5, specular_weight: 0.20
+    }
+}
+/// Arc length from the front centre line of the trunk.
+priv fn arc_of(x: f32, z: f32) -> f32 {
+    let t = std.f32.atan2(z / 0.195, x / 0.148)
+    0.1715 * t + 0.01175 * std.f32.sin(2.0 * t)
+}
+priv const PANEL: f32 = 0.76
+
+priv fn sewn(move rest: Vec<bloodshot.V3>, move s: Smooth, move skin: Skin, move bind: Vec<bloodshot.Transform3D>, ease_in: f32, move free: Vec<f32>, move sway: Vec<f32>, move touch: Vec<u32>, move gap: Vec<f32>, move shells: Vec<Shell>) -> Cloth {
+    let long: Vec<f32> = []
+    let wide: Vec<f32> = []
+    for e in 0..s.pair.len() / 2 { long.push(rest[s.pair[e * 2].to_u64()].sub(rest[s.pair[e * 2 + 1].to_u64()]).length() * ease_in) }
+    for e in 0..s.fold.len() / 2 { wide.push(rest[s.fold[e * 2].to_u64()].sub(rest[s.fold[e * 2 + 1].to_u64()]).length() * ease_in) }
+    let n = bloodshot.Noise { seed: 71u32 }
+    let seed: Vec<f32> = []
+    let iron: Vec<f32> = []
+    for i in 0..rest.len() {
+        let j = skin.joint[i * 4].to_u64()
+        let arm: f32 = 0.0
+        for c in 0..4 { let b = skin.joint[i * 4 + c].to_u64(); if b == ARM_R || b == ARM_L { arm += skin.weight[i * 4 + c] } }
+        iron.push(if j >= THIGH_R { 0.35 } else { mix(0.06, 0.32, ui.clamp01(arm * 1.5)) })
+        let p = rest[i]
+        let q = n.fbm3(p.x * 11.0 + 3.0, p.y * 5.0, p.z * 11.0, 2u32) - 0.5
+        seed.push(q * 0.012 * free[i])
+    }
+    Cloth { rest: move rest, skin: move skin, bind: move bind, s: move s, long: move long, wide: move wide, mask: [], over: [], hang: [], rim: [], stitch: [], crease: [], iron: move iron, free: move free, sway: move sway, touch: move touch, gap: move gap, seed: move seed, shells: move shells }
+}
+
+/// Weights of the trunk and arms for anything worn above the hips.
+priv fn upper(p: bloodshot.V3, mut skin: Skin) -> f32 {
+    let m = std.f32.abs(p.z)
+    let right = p.z > 0.0
+    let low = step3(1.015, 1.135, p.y)
+    let high = step3(1.185, 1.305, p.y)
+    let seam = 0.857 * (m - 0.20) + 0.518 * (p.y - 1.285)
+    let arm = step3(-0.020, 0.080, seam)
+    let clav = (1.0 - arm) * 0.75 * step3(0.080, 0.170, m) * step3(1.31, 1.43, p.y)
+    let rest = 1.0 - arm - clav
+    // The front hem lies in the lap and rides up with the thighs.
+    let lap = step3(1.00, 0.82, p.y) * mix(0.08, 0.50, step3(-0.05, 0.09, p.x)) * (1.0 - 0.85 * step3(0.07, 0.16, m))
+    let half = step3(-0.09, 0.09, p.z)
+    bond(mut skin, [
+        (PELVIS, rest * (1.0 - low) * (1.0 - lap)), (THIGH_R, rest * (1.0 - low) * lap * half), (THIGH_L, rest * (1.0 - low) * lap * (1.0 - half)), (SPINE, rest * low * (1.0 - high)), (CHEST, rest * high)
+        (if right { CLAV_R } else { CLAV_L }, clav), (if right { ARM_R } else { ARM_L }, arm)
+    ])
+    arm
+}
+
+priv fn trunk_uv(p: bloodshot.V3, part: u8) -> bloodshot.UV3D {
+    let back = part & 2u8 != 0u8
+    let a = if back { arc_of(std.f32.max(-p.x, 0.0), p.z) } else { arc_of(std.f32.max(p.x, 0.0), -p.z) }
+    bloodshot.UV3D { u: 0.5 + a / PANEL, v: 1.0 - (1.55 - p.y) / PANEL }
+}
+priv fn sleeve_uv(p: bloodshot.V3, part: u8, sh: bloodshot.V3, d: bloodshot.V3, end: f32) -> bloodshot.UV3D {
+    let q = v(p.x, p.y, std.f32.abs(p.z)).sub(sh)
+    let a = std.f32.abs(std.f32.atan2(q.x, q.dot(v(0.0, 0.7071, 0.7071))))
+    let turn = if part & 2u8 != 0u8 { -a } else { a }
+    bloodshot.UV3D { u: 0.5 + turn * 0.082 / 0.5, v: 1.0 - (q.dot(d) + 0.416 - end) / 0.5 }
+}
+priv fn shirt(mut g: bloodshot.Geometry3D, b: Build, home: bool, relief: [bloodshot.Map3D], body: [Lump]) -> (Cloth, Worn) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let bind = bind_pose(b)
+    let sh = bind[ARM_R].origin
+    let d = bind[ARM_R].y
+    let f = ShirtField { sh, d }
+    let s = net(f, v(-0.26, 0.70, -0.52), v(0.26, 1.66, 0.52), 0.0125)?
+    let sleeve_end: f32 = 0.180
+    cut(mut s, |p| {
+        let side = std.f32.min(std.f32.abs(arc_of(std.f32.abs(p.x), p.z)) / 0.27, 1.0)
+        let base: f32 = if p.x > 0.0 { 0.828 } else { 0.812 }
+        mix(base, 0.842, side * side) - p.y
+    }, 0u8)
+    cut(mut s, |p| {
+        let q = v(p.x, p.y, std.f32.abs(p.z)).sub(sh)
+        let along = q.dot(d)
+        std.f32.min(along - sleeve_end, 0.13 - q.sub(d.mul(along)).length())
+    }, 0u8)
+    cut(mut s, |p| std.f32.min(-off_neck(p), p.y - 1.36), 0u8)
+    // The neck form leans forward, out of the round cut: drop its top as well.
+    cut(mut s, |p| std.f32.min(p.y - 1.525, 0.12 - std.f32.abs(p.z)), 0u8)
+    cut(mut s, |p| 0.857 * (std.f32.abs(p.z) - 0.20) + 0.518 * (p.y - 1.285), 1u8)
+    cut(mut s, |p| -p.x - 0.004, 2u8)
+    // The two sleeves are printed differently: plain on the right, fading from black on the left.
+    cut(mut s, |p| -p.z - 0.004, 4u8)
+    let s2 = prune(s)
+    let k = smooth(s2)
+    let fine = smoothed(k, s2.p.view_of())
+    let who = if home { "stj" } else { "adv" }
+    let shells: Vec<Shell> = [
+        shell(mut g, k, fine.view_of(), 3u8, 0u8, 0.0007, 9, |p, part| trunk_uv(p, part), jersey(picture(mut g, "${who}_front")?, relief[0], 475.0))?
+        shell(mut g, k, fine.view_of(), 3u8, 2u8, 0.0007, 9, |p, part| trunk_uv(p, part), jersey(picture(mut g, "${who}_back")?, relief[1], 475.0))?
+        shell(mut g, k, fine.view_of(), 5u8, 1u8, 0.0007, 14, |p, part| sleeve_uv(p, part, sh, d, sleeve_end), jersey(picture(mut g, "${who}_sleeve")?, relief[2], 312.0))?
+        shell(mut g, k, fine.view_of(), 5u8, 5u8, 0.0007, 14, |p, part| sleeve_uv(p, part, sh, d, sleeve_end), jersey(picture(mut g, if home { "stj_sleeve_left" } else { "adv_sleeve" })?, relief[2], 312.0))?
+    ]
+    let skin = Skin { joint: [], weight: [] }
+    let free: Vec<f32> = []
+    let sway: Vec<f32> = []
+    let touch: Vec<u32> = []
+    let gap: Vec<f32> = []
+    for p in s2.p {
+        let arm = upper(p, mut skin)
+        free.push(if p.y > 1.36 { step3(0.002, 0.030, off_neck(p)) } else { 1.0 })
+        let along = v(p.x, p.y, std.f32.abs(p.z)).sub(sh).dot(d)
+        sway.push(std.f32.max((1.0 - step3(0.80, 1.22, p.y)) * (1.0 - arm), arm * step3(0.04, 0.22, along)))
+        let bits: u32 = 0u32
+        for i in 0..body.len {
+            let j = body[i].bone
+            let mine = match j {
+                6 => arm > 0.25 && p.z > 0.0, 10 => arm > 0.25 && p.z < 0.0
+                5 => p.z > 0.0 && p.y > 1.28, 9 => p.z < 0.0 && p.y > 1.28
+                13 => p.y < 1.02, 17 => p.y < 1.02, 14 => false, 18 => false
+                0 => p.y < 1.16, 1 => arm < 0.6 && p.y > 0.95 && p.y < 1.36, _ => p.y > 1.12 && arm < 0.6
+            }
+            if mine { bits = bits | (1u32 << i.to_u32()) }
+        }
+        touch.push(bits)
+        // Two shirts' thickness on the shoulders, room for the shorts at the hips.
+        gap.push(mix(mix(0.008, mix(0.0055, 0.0030, step3(1.20, 1.34, p.y)), step3(1.00, 1.09, p.y)), 0.0075, arm * step3(0.08, 0.16, along)))
+    }
+    let c = collar(mut g, ShirtField { sh, d, open: true }, home)?
+    (sewn(s2.p.clone(), move k, move skin, move bind, 1.008, move free, move sway, move touch, move gap, move shells), move c)
+}
+/// Distance outside the neck opening, seen from above. The placket opens a slit at the front.
+priv fn off_neck(p: bloodshot.V3) -> f32 {
+    let x = p.x - 0.004
+    let r = std.f32.sqrt(x * x + p.z * p.z)
+    let slit = if x > 0.0 { std.f32.abs(p.z) - 0.002 - 0.026 * ui.clamp01((p.y - 1.385) / 0.075) } else { 1.0 }
+    std.f32.min(r - collar_ring(x / std.f32.max(r, 0.001)), if p.y > 1.385 { slit } else { 1.0 })
+}
+priv fn collar_ring(c: f32) -> f32 { 0.0775 + 0.004 * c }
+
+/// Height of the shirt at a distance from the neck axis.
+priv fn roof(f: ShirtField, dir: bloodshot.V3, out: f32) -> f32 {
+    let y: f32 = 1.58
+    for _ in 0..80 {
+        let d = f.dist(v(0.004 + dir.x * out, y, dir.z * out))
+        if d < 0.0002 || y < 1.38 { break }
+        y -= std.f32.min(d, 0.012) * 0.7
+    }
+    y
+}
+/// Polo collar: a stand that hugs the neck, folded over into a leaf that rests on the shirt.
+priv fn collar(mut g: bloodshot.Geometry3D, f: ShirtField, home: bool) -> Worn fails { bloodshot.Error } {
+    let around: u64 = 72
+    let rows: u64 = 13
+    let p: Vec<bloodshot.V3> = []
+    let gap: f32 = 0.33
+    for i in 0..around + 1 {
+        let u = i.to_f32() / around.to_f32()
+        let a = gap + (std.f32.TAU - 2.0 * gap) * u
+        let dir = v(std.f32.cos(a), 0.0, std.f32.sin(a))
+        let ring = collar_ring(dir.x)
+        let base = roof(f, dir, ring)
+        let ends = std.f32.pow(std.f32.abs(2.0 * u - 1.0), 6.0)
+        let ahead = std.f32.max(dir.x, 0.0)
+        let leaf = 0.037 + 0.004 * ahead + 0.016 * ends
+        for k in 0..rows {
+            let t = k.to_f32()
+            if k < 5 {
+                let h = t / 4.0
+                let out = ring - 0.002 - 0.005 * h
+                p.push(v(0.004 + dir.x * out, base - 0.004 + 0.011 * h, dir.z * out))
+            } else {
+                let h = (t - 4.0) / 8.0
+                let out = ring - 0.007 + leaf * h
+                let on = roof(f, dir, std.f32.max(out, ring))
+                p.push(v(0.004 + dir.x * out, on + mix(0.007, 0.0034, step3(0.0, 0.40, h)), dir.z * out))
+            }
+        }
+    }
+    let tri: Vec<u32> = []
+    let part: Vec<u8> = []
+    let lock: Vec<bool> = []
+    let w = rows.to_u32()
+    for i in 0..around.to_u32() { for k in 0..w - 1u32 {
+        let a = i * w + k
+        for q in [a, a + 1u32, a + w, a + 1u32, a + w + 1u32, a + w] { tri.push(q) }
+        part.push(0u8); part.push(0u8)
+    } }
+    for _ in p { lock.push(false) }
+    let s = Sheet { p: move p, tri: move tri, part: move part, lock: move lock }
+    let k = smooth(s)
+    let skin = Skin { joint: [], weight: [] }
+    for i in 0..s.p.len() {
+        // The stand goes with the neck, the leaf with the shoulders.
+        let r = i % rows
+        let up = if r < 5 { r.to_f32() / 4.0 } else { 1.0 - step3(0.0, 0.7, (r - 4).to_f32() / 8.0) }
+        let q = s.p[i]
+        let w = 0.42 * up
+        let clav = (1.0 - w) * 0.75 * step3(0.080, 0.170, std.f32.abs(q.z))
+        bond(mut skin, [(CHEST, 1.0 - w - clav), (NECK, w), (if q.z > 0.0 { CLAV_R } else { CLAV_L }, clav)])
+    }
+    let mat = bloodshot.Material3D {
+        albedo: if home { bloodshot.V3.srgb(20u8, 19u8, 23u8) } else { bloodshot.V3.srgb(22u8, 38u8, 74u8) }, roughness: 0.70
+        grain: .Knit, texture_scale: 270.0, texture_strength: 0.9, fuzz_weight: 0.05, specular_weight: 0.3, diffuse_roughness: 0.4
+    }
+    let fine = smoothed(k, s.p.view_of())
+    let shells: Vec<Shell> = [shell(mut g, k, fine.view_of(), 0u8, 0u8, 0.0008, 60, |q, _| bloodshot.UV3D { u: std.f32.atan2(q.z, -q.x) * 0.08 / 0.4 + 0.5, v: q.y / 0.4 }, mat)?]
+    Worn { rest: s.p.clone(), skin: move skin, s: move k, shells: move shells }
+}
+
+/// Shorts are cut with the legs apart so the inner legs are full cloth.
+priv fn astride(b: Build) -> Vec<bloodshot.Transform3D> {
+    let out = bind_pose(b)
+    let a = rad(16.0)
+    for j in 13..21 {
+        let f: f32 = if j < 17 { 1.0 } else { -1.0 }
+        let hip = out[if j < 17 { THIGH_R } else { THIGH_L }].origin
+        if j == THIGH_R || j == THIGH_L { continue }
+        out[j] = splay(out[j], hip, -f * a)
+    }
+    for j in [THIGH_R, THIGH_L] { out[j] = splay(out[j], out[j].origin, if j == THIGH_R { -a } else { a }) }
+    out
+}
+priv fn splay(t: bloodshot.Transform3D, hip: bloodshot.V3, a: f32) -> bloodshot.Transform3D {
+    let q = Quat { v: v(std.f32.sin(a * 0.5), 0.0, 0.0), w: std.f32.cos(a * 0.5) }
+    bloodshot.Transform3D { x: qturn(q, t.x), y: qturn(q, t.y), z: qturn(q, t.z), origin: hip.add(qturn(q, t.origin.sub(hip))) }
+}
+priv fn leg(p: bloodshot.V3, hip: bloodshot.V3) -> bloodshot.V3 { v(p.x, p.y, std.f32.abs(p.z)).sub(hip) }
+priv fn shorts_uv(q: bloodshot.V3, part: u8, d: bloodshot.V3, long: f32, home: bool) -> bloodshot.UV3D {
+    let a = std.f32.abs(std.f32.atan2(q.dot(v(0.0, d.z, -d.y)), q.x))
+    let outer = part & 2u8 != 0u8
+    let right = part & 1u8 != 0u8
+    // Seen from the front, the outside of the right leg is on the left.
+    let turn = if home { if outer == right { -a } else { a } } else { if outer { a } else { -a } }
+    bloodshot.UV3D { u: 0.5 + turn * 0.115 / PANEL, v: 1.0 - (0.49 - long + q.dot(d)) / PANEL }
+}
+priv fn shorts(mut g: bloodshot.Geometry3D, b: Build, home: bool, relief: bloodshot.Map3D, body: [Lump]) -> Cloth needs { std.sys.Fs } fails { bloodshot.Error } {
+    let bind = astride(b)
+    let hip = bind[THIGH_R].origin
+    let d = bind[THIGH_R].y
+    let f = ShortsField { hip, d }
+    let s = net(f, v(-0.26, 0.48, -0.42), v(0.26, 1.10, 0.42), 0.0125)?
+    let long: f32 = 0.31
+    cut(mut s, |p| leg(p, hip).dot(d) - long, 0u8)
+    cut(mut s, |p| p.y - 1.035, 0u8)
+    cut(mut s, |p| p.z, 1u8)
+    cut(mut s, |p| leg(p, hip).dot(v(0.0, -d.z, d.y).mul(-1.0)), 2u8)
+    let s2 = prune(s)
+    let k = smooth(s2)
+    let fine = smoothed(k, s2.p.view_of())
+    let ink = picture(mut g, if home { "stj_shorts" } else { "adv_shorts" })?
+    let badge = if home { picture(mut g, "stj_shorts_logo")? } else { ink }
+    let shells: Vec<Shell> = [
+        shell(mut g, k, fine.view_of(), 1u8, 1u8, 0.0016, 16, |p, part| shorts_uv(leg(p, hip), part, d, long, home), jersey(badge, relief, 700.0))?
+        shell(mut g, k, fine.view_of(), 1u8, 0u8, 0.0016, 16, |p, part| shorts_uv(leg(p, hip), part, d, long, home), jersey(ink, relief, 700.0))?
+    ]
+    let skin = Skin { joint: [], weight: [] }
+    let free: Vec<f32> = []
+    let sway: Vec<f32> = []
+    let touch: Vec<u32> = []
+    let gap: Vec<f32> = []
+    for p in s2.p {
+        let q = leg(p, hip).dot(d)
+        let thigh = step3(-0.07, 0.11, q)
+        let r = step3(-0.03, 0.03, p.z)
+        bond(mut skin, [(PELVIS, 1.0 - thigh), (THIGH_R, thigh * r), (THIGH_L, thigh * (1.0 - r))])
+        free.push(1.0 - step3(0.985, 1.02, p.y))
+        sway.push(0.8 * step3(0.05, long, q))
+        let bits: u32 = 0u32
+        for i in 0..body.len {
+            let mine = match body[i].bone { 0 => q < 0.16, 13 => p.z > -0.01, 17 => p.z < 0.01, _ => false }
+            if mine { bits = bits | (1u32 << i.to_u32()) }
+        }
+        touch.push(bits)
+        gap.push(0.007)
+    }
+    sewn(s2.p.clone(), move k, move skin, move bind, 1.008, move free, move sway, move touch, move gap, move shells)
+}
+
+/// Build one player's clothes. `who` is 1 for the Saint Jory player on the left, 2 for the visitor.
+priv fn tailor(mut g: bloodshot.Geometry3D, b: Build, who: u8) -> Kit needs { std.sys.Fs } fails { bloodshot.Error } {
+    let home = who == 1u8
+    let body = lumps(b)
+    let relief: Vec<bloodshot.Map3D> = [picture(mut g, "stj_relief_front")?, picture(mut g, "stj_relief_back")?, picture(mut g, "stj_relief_sleeve")?, picture(mut g, "normal_shorts")?]
+    let (top, neck) = shirt(mut g, b, home, relief.view_of(), body.view_of())?
+    let low = shorts(mut g, b, home, relief[3], body.view_of())?
+    let extra: Vec<Worn> = [move neck]
+    cobble(mut g, b, home, mut extra)?
+    let verts: u64 = 0
+    for s in top.shells { verts += s.at.len() }
+    for s in low.shells { verts += s.at.len() }
+    for w in extra { for s in w.shells { verts += s.at.len() } }
+    tried_on(Kit { shirt: move top, shorts: move low, extra: move extra, body: move body, bind: bind_pose(b), verts, flesh: Hide { mesh: bloodshot.Mesh3D {}, skin: Skin { joint: [], weight: [] }, near: [], kind: [], bind: [] }, pad: [] }, figure(b, who)?.soft)
+}
+priv fn hide_at(k: Kit, pose: [bloodshot.Transform3D]) -> Under { felt(k.flesh, k.bind.view_of(), pose) }
+priv fn felt(h: Hide, bind: [bloodshot.Transform3D], pose: [bloodshot.Transform3D]) -> Under {
+    if h.mesh.positions.len() == 0 { return bare() }
+    let p: Vec<bloodshot.V3> = []
+    let n: Vec<bloodshot.V3> = []
+    for q in skinned(h.mesh, h.skin, motions(bind, pose).view_of()) { p.push(q.point); n.push(q.normal) }
+    under(move p, move n)
+}
+/// Take in or let out the clothes for one body, and keep its skin for contact. `tailor` ends with it.
+priv fn tried_on(move k: Kit, f: Soft) -> Kit {
+    let mesh = bloodshot.Mesh3D {}
+    let skin = Skin { joint: [], weight: [] }
+    let feet = bloodshot.Mesh3D {}
+    let taken: Map<u64, bool> = Map.new()
+    let bind = k.bind.view_of()
+    for i in 0..f.mesh.positions.len() {
+        let j = f.skin.joint[i * 4].to_u64()
+        let p = f.mesh.positions[i]
+        if (j >= FOOT_R && j <= TOE_R) || j >= FOOT_L && j <= TOE_L || ((j == SHIN_R || j == SHIN_L) && p.y < 0.26) {
+            feet.positions.push(p)
+            feet.normals.push(f.mesh.normals[i])
+        }
+        let by_elbow = (j == FORE_R || j == FORE_L) && local(bind[j], p).y < 0.11
+        let bare_arm = ((j == FORE_R || j == FORE_L) && !by_elbow) || j == HAND_R || j == HAND_L || j > TOE_L
+        if bare_arm || j == HEAD || (j >= SHIN_R && j <= TOE_R) || j >= SHIN_L || p.y > 1.53 { continue }
+        let key = ((p.x + 2.0) / 0.011).to_u64() * 1000000 + ((p.y + 2.0) / 0.011).to_u64() * 1000 + ((p.z + 2.0) / 0.011).to_u64()
+        if taken.contains(key) { continue }
+        taken.insert(key, true)
+        // On the shoulders the cloth lies on the skin that is drawn, which is drawn in a little.
+        let sunk = 0.8 * drawn_in(p, j, bind) * step3(1.22, 1.36, p.y)
+        mesh.positions.push(p.sub(f.mesh.normals[i].mul(sunk)))
+        mesh.normals.push(f.mesh.normals[i])
+        for c in 0..4 {
+            let who = f.skin.joint[i * 4 + c]
+            let known = who < 21u8
+            skin.joint.push(if known { who } else { 0u8 })
+            skin.weight.push(if known { f.skin.weight[i * 4 + c] } else { 0.0 })
+        }
+    }
+    let near = neighbours(mesh.positions.view_of())
+    // 1 the arm, 2 the trunk, 3 the shoulder between them.
+    let kind: Vec<u8> = []
+    for i in 0..mesh.positions.len() {
+        let j = skin.joint[i * 4].to_u64()
+        let arm = j == ARM_R || j == ARM_L
+        if j == FORE_R || j == FORE_L { kind.push(1u8); continue }
+        kind.push(if arm && skin.weight[i * 4] > 0.92 { 1u8 } else if arm || j == CLAV_R || j == CLAV_L { 3u8 } else { 2u8 })
+    }
+    k.flesh = Hide { mesh: move mesh, skin: move skin, near: move near, kind: move kind, bind: k.bind.clone() }
+    let own = hide_at(k, k.bind.view_of())
+    cut_to(mut k.shirt, k.flesh)
+    cut_to(mut k.shorts, k.flesh)
+    // How far the shorts stand off the skin, once for all: a shirt that hangs over a changing body never lies still.
+    let worn: Vec<bloodshot.V3> = []
+    for i in 0..k.shorts.rest.len() { worn.push(k.shorts.rest[i].add(k.shorts.hang[i])) }
+    let out = smoothed(k.shorts.s, worn.view_of())
+    let face = normals_of(k.shorts.s.tri.view_of(), out.view_of())
+    k.pad = padding(k.flesh, own, under(move out, move face))
+    // Shoes: upper, overlay, sole, sock, laces, for each foot after the collar.
+    let foot = under(move feet.positions, move feet.normals)
+    for i in 1..k.extra.len() {
+        let gap: f32 = match (i - 1) % 5 { 0 => 0.0048, 1 => 0.0064, 3 => 0.0034, 4 => 0.0085, _ => 0.0070 }
+        for _ in 0..3 { for q in 0..k.extra[i].rest.len() {
+            let p = k.extra[i].rest[q]
+            let to = over(foot, p, gap)
+            // Low down the foot faces the floor: only spread there.
+            k.extra[i].rest[q] = if p.y > 0.035 { to } else { v(to.x, p.y, to.z) }
+        } }
+    }
+    k
+}
+/// Fullness of the cloth: snug over the shoulders, loose in the trunk and most of all along the sleeve.
+priv fn slack(p: bloodshot.V3, sh: bloodshot.V3, d: bloodshot.V3) -> f32 {
+    let along = v(p.x, p.y, std.f32.abs(p.z)).sub(sh).dot(d)
+    mix(mix(1.034, 1.026, step3(1.22, 1.36, p.y)), 1.040, step3(-0.02, 0.09, along))
+}
+/// Pulls in the cloth: they leave the armpit like a fan, over the chest, the shoulder and the sleeve.
+priv fn pulls(p: bloodshot.V3) -> f32 {
+    let n = bloodshot.Noise { seed: 23u32 }
+    let y = p.y - 1.272
+    let z = std.f32.abs(p.z) - 0.190
+    let r = std.f32.sqrt(y * y + z * z)
+    let near = step3(0.035, 0.080, r) * (1.0 - 0.45 * step3(0.09, 0.21, r)) * step3(1.24, 1.30, p.y) * step3(0.02, 0.09, std.f32.abs(p.z))
+    let bend = n.fbm3(p.x * 9.0 + 5.0, p.y * 9.0, p.z * 9.0, 2u32) - 0.5
+    let wave = 0.5 + 0.5 * std.f32.sin(std.f32.atan2(y, z) * 15.0 + bend * 9.0 + (if p.x > 0.0 { 0.0 } else { 1.9 }))
+    let some = ui.clamp01(0.25 + 1.6 * n.fbm3(p.x * 13.0, p.y * 13.0 + 7.0, p.z * 13.0, 2u32) * 0.8)
+    let fan = 0.0070 * near * wave * wave * (0.45 + 0.55 * some)
+    // Slanting creases over the top of the shoulder and down the sleeve, broken up by the same noise.
+    let on = step3(1.30, 1.37, p.y + 0.6 * std.f32.max(std.f32.abs(p.z) - 0.19, 0.0)) * step3(0.085, 0.125, std.f32.abs(p.z))
+    let lean = std.f32.abs(p.z) * 0.80 - p.y * 0.45 + p.x * (if p.x > 0.0 { 0.55 } else { -0.35 })
+    let slant = 0.5 + 0.5 * std.f32.sin(lean * 112.0 + bend * 13.0 + (if p.z > 0.0 { 0.0 } else { 2.3 }))
+    let patch = ui.clamp01(0.35 + 1.5 * (n.fbm3(p.x * 16.0 + 9.0, p.y * 16.0, p.z * 16.0, 2u32) - (if n.fbm3(0.3, 0.7, 0.1, 2u32) > 0.0 { 0.2 } else { 0.0 })))
+    fan + 0.0270 * on * (1.0 - std.f32.sqrt(1.0 - slant)) * patch
+}
+priv fn tug(at: Moment, j: u64) -> f32 { mix(0.55, 1.0, ui.clamp01(std.f32.abs(at.open[j].y.dot(at.open[CHEST].y) + 0.70) * 2.2)) }
+/// Cut the shirt to the body: it touches on the shoulders, then hangs for two seconds in the bind pose.
+priv fn cut_to(mut c: Cloth, h: Hide) {
+    let near = h.near.view_of()
+    let kind = h.kind.view_of()
+    for i in 0..c.rest.len() {
+        let arm: f32 = 0.0
+        for q in 0..4 { let j = c.skin.joint[i * 4 + q].to_u64(); if j == ARM_R || j == ARM_L { arm += c.skin.weight[i * 4 + q] } }
+        c.mask.push(if arm > 0.85 { 1u8 } else if arm < 0.01 && c.rest[i].y < 1.36 { 2u8 } else { 3u8 })
+    }
+    // The skin, in the pose the garment is drawn in.
+    let own = felt(h, h.bind.view_of(), c.bind.view_of())
+    let p = own.p.view_of()
+    let n = own.n.view_of()
+    let legs = c.skin.joint[0].to_u64() >= THIGH_R || c.rest[0].y < 0.75
+    for i in 0..c.rest.len() {
+        let best: f32 = 9.0
+        let to: u32 = 0u32
+        for j in 0..p.len { if kind[j] & c.mask[i] == 0u8 { continue }; let d = p[j].sub(c.rest[i]); let l = d.dot(d); if l < best { best = l; to = j.to_u32() } }
+        c.over.push(to)
+    }
+    // Open edges: the knots before and after each one.
+    let next: Vec<u32> = []
+    let prev: Vec<u32> = []
+    for _ in 0..c.rest.len() { next.push(NONE); prev.push(NONE) }
+    for e in 0..c.s.rim.len() / 4 {
+        next[c.s.rim[e * 4].to_u64()] = c.s.rim[e * 4 + 3]
+        prev[c.s.rim[e * 4 + 3].to_u64()] = c.s.rim[e * 4]
+    }
+    for i in 0..c.rest.len() { if next[i] != NONE && prev[i] != NONE { c.rim.push(prev[i]); c.rim.push(i.to_u32()); c.rim.push(next[i]) } }
+    // Seams between two panels are evened out along themselves only, so that they stay straight.
+    let side: Map<u64, u8> = Map.new()
+    let seam: Vec<[u32; 2]> = []
+    for _ in 0..c.rest.len() { seam.push([NONE, NONE]) }
+    for t in 0..c.s.part.len() / 4 {
+        let i: [u32; 3] = [c.s.tri[t * 12], c.s.tri[t * 12 + 3], c.s.tri[t * 12 + 6]]
+        for q in 0..3 {
+            let a = i[q]
+            let b = i[(q + 1) % 3]
+            let key = (std.num.min(a, b).to_u64() << 32u64) | std.num.max(a, b).to_u64()
+            let mine = c.s.part[t * 4] & 1u8
+            if side.get_cloned(key) is .Some(other) {
+                if other != mine {
+                    let ua = a.to_u64()
+                    let ub = b.to_u64()
+                    if seam[ua][0] == NONE { seam[ua] = [b, NONE] } else { seam[ua] = [seam[ua][0], b] }
+                    if seam[ub][0] == NONE { seam[ub] = [a, NONE] } else { seam[ub] = [seam[ub][0], a] }
+                }
+            } else { side.insert(key, mine) }
+        }
+    }
+    for i in 0..c.rest.len() { if seam[i][0] != NONE && seam[i][1] != NONE { c.stitch.push(seam[i][0]); c.stitch.push(i.to_u32()); c.stitch.push(seam[i][1]) } }
+    for pass in 0..6 {
+        for i in 0..c.rest.len() {
+            c.over[i] = walk(near, kind, c.mask[i], p, c.rest[i], c.over[i], 4)
+            let (up, out) = skin_under(near, kind, c.mask[i], p, n, c.rest[i], c.over[i])
+            if up < c.gap[i] { c.rest[i] = c.rest[i].add(out.mul(c.gap[i] - up)) }
+        }
+        if pass == 5 { break }
+        // Even out the pattern between the places where the body pushed it.
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..c.rest.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(0.0) }
+        for e in 0..c.long.len() {
+            let a = c.s.pair[e * 2].to_u64()
+            let b = c.s.pair[e * 2 + 1].to_u64()
+            sum[a] = sum[a].add(c.rest[b]); deg[a] += 1.0
+            sum[b] = sum[b].add(c.rest[a]); deg[b] += 1.0
+        }
+        for i in 0..c.rest.len() { if seam[i][0] != NONE {
+            if seam[i][1] != NONE { sum[i] = c.rest[seam[i][0].to_u64()].add(c.rest[seam[i][1].to_u64()]); deg[i] = 2.0 } else { deg[i] = 0.0 }
+        } }
+        for i in 0..c.rest.len() { if next[i] == NONE && deg[i] > 0.0 { c.rest[i] = c.rest[i].lerp(sum[i].mul(1.0 / deg[i]), 0.4 * c.free[i]) } }
+    }
+    for _ in 0..12 {
+        let was = c.rest.clone()
+        for i in 0..was.len() { if seam[i][0] != NONE && seam[i][1] != NONE && c.free[i] > 0.0 {
+            c.rest[i] = was[i].lerp(was[seam[i][0].to_u64()].add(was[seam[i][1].to_u64()]).mul(0.5), 0.5)
+        } }
+    }
+    let sh = c.bind[ARM_R].origin
+    let d = c.bind[ARM_R].y
+    for e in 0..c.long.len() {
+        let a = c.rest[c.s.pair[e * 2].to_u64()]
+        let b = c.rest[c.s.pair[e * 2 + 1].to_u64()]
+        c.long[e] = a.sub(b).length() * (if legs { 1.012 } else { slack(a, sh, d) })
+    }
+    for e in 0..c.wide.len() {
+        let a = c.rest[c.s.fold[e * 2].to_u64()]
+        let b = c.rest[c.s.fold[e * 2 + 1].to_u64()]
+        c.wide[e] = a.sub(b).length() * (if legs { 1.012 } else { slack(a, sh, d) })
+    }
+    // A sewn hem has no slack.
+    for e in 0..c.long.len() {
+        let a = c.s.pair[e * 2]
+        let b = c.s.pair[e * 2 + 1]
+        if next[a.to_u64()] == b || next[b.to_u64()] == a { c.long[e] = c.rest[a.to_u64()].sub(c.rest[b.to_u64()]).length() * 0.992 }
+    }
+    for q in c.rest { c.crease.push(if legs { 0.0 } else { pulls(q) }) }
+    let past: Vec<bloodshot.Transform3D> = []
+    for _ in 0..120 { for q in c.bind { past.push(q) } }
+    let none: Vec<f32> = []
+    let from: Vec<bloodshot.V3> = []
+    for i in 0..c.rest.len() { from.push(v(0.0, 0.0, 0.0)) }
+    let (_, end) = replay(c, h, none.view_of(), from.view_of(), past.view_of(), 0)
+    c.hang = move end
+}
+priv fn ease_out(mut c: Cloth, u: Under, gap: f32) {
+    for _ in 0..4 { for i in 0..c.rest.len() { c.rest[i] = over(u, c.rest[i], gap) } }
+    for e in 0..c.long.len() { c.long[e] = std.f32.max(c.long[e], c.rest[c.s.pair[e * 2].to_u64()].sub(c.rest[c.s.pair[e * 2 + 1].to_u64()]).length() * 1.004) }
+    for e in 0..c.wide.len() { c.wide[e] = std.f32.max(c.wide[e], c.rest[c.s.fold[e * 2].to_u64()].sub(c.rest[c.s.fold[e * 2 + 1].to_u64()]).length() * 1.004) }
+}
+
+/// Lay the collar down: the leaf on the shirt as it hangs this frame, the stand clear of the neck.
+priv fn lay(mut x: Vec<bloodshot.V3>, shirt: Under, flesh: Under) {
+    let rows: u64 = 13
+    let cols = x.len() / rows
+    let base = x.clone()
+    for pass in 0..5 {
+        for i in 0..x.len() {
+            let r = i % rows
+            if r < 6 {
+                // The stand only gives way sideways: pushed up, it would climb the neck.
+                let d = over(flesh, x[i], 0.0022).sub(x[i])
+                x[i] = x[i].add(v(d.x, d.y * 0.2, d.z).mul(0.7))
+            } else {
+                let h = (r - 5).to_f32() / 7.0
+                x[i] = rested(shirt, x[i], mix(0.0052, 0.0016, h), ui.clamp01(h * 2.5))
+            }
+        }
+        if pass == 4 { break }
+        // Share the moves out, so that the collar keeps its cut.
+        let was: Vec<bloodshot.V3> = []
+        for i in 0..x.len() { was.push(x[i].sub(base[i])) }
+        for c in 0..cols { for r in 0..rows {
+            let i = c * rows + r
+            let a = if c > 0 { i - rows } else { i + rows }
+            let b = if c + 1 < cols { i + rows } else { i - rows }
+            let d = if r > 0 { i - 1 } else { i }
+            let u = if r + 1 < rows { i + 1 } else { i }
+            x[i] = base[i].add(was[i].mul(0.30).add(was[a].add(was[b]).mul(0.25)).add(was[d].add(was[u]).mul(0.10)))
+        } }
+    }
+}
+/// Bring `x` to `gap` above a garment, from either side.
+priv fn rested(u: Under, x: bloodshot.V3, gap: f32, k: f32) -> bloodshot.V3 {
+    let r = x.sub(u.lo).mul(1.0 / CELL)
+    if r.x < -1.0 || r.y < -1.0 || r.z < -1.0 { return x }
+    let sum: f32 = 0.0
+    let push: f32 = 0.0
+    let dir = v(0.0, 0.0, 0.0)
+    for i in lower(r.x)..std.num.min((r.x + 2.0).to_u64(), u.w) { for j in lower(r.y)..std.num.min((r.y + 2.0).to_u64(), u.h) {
+        for l in lower(r.z)..std.num.min((r.z + 2.0).to_u64(), u.d) {
+            let c = (i * u.h + j) * u.d + l
+            for m in u.start[c].to_u64()..u.start[c + 1].to_u64() {
+                let q = u.item[m].to_u64()
+                let e = x.sub(u.p[q])
+                let d = e.dot(e)
+                if d > CELL * CELL { continue }
+                let g = std.f32.exp(-d / 0.00015)
+                sum += g
+                dir = dir.add(u.n[q].mul(g))
+                push += g * e.dot(u.n[q])
+            }
+        }
+    } }
+    let l = dir.length()
+    if sum < 1.0e-5 || l < 1.0e-6 { return x }
+    let off = gap - push / sum
+    x.add(dir.mul(off / l * ui.clamp01(sum * 4.0) * (if off > 0.0 { 1.0 } else { k })))
+}
+
+/// A bent hip bunches the shorts into a ridge that no shirt can cover: flatten what lies under the tail.
+priv fn ironed(c: Cloth, flesh: Under, mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    let was = a.clone()
+    for turn in 0..40 {
+        let sum: Vec<bloodshot.V3> = []
+        let deg: Vec<f32> = []
+        for _ in 0..a.len() { sum.push(v(0.0, 0.0, 0.0)); deg.push(1.0e-6) }
+        for e in 0..c.long.len() {
+            let i = c.s.pair[e * 2].to_u64()
+            let j = c.s.pair[e * 2 + 1].to_u64()
+            sum[i] = sum[i].add(a[j]); deg[i] += 1.0
+            sum[j] = sum[j].add(a[i]); deg[j] += 1.0
+        }
+        for i in 0..a.len() {
+            let on = step3(0.84, 0.84 + 0.08, c.rest[i].y)
+            if on > 0.0 { a[i] = a[i].add(sum[i].mul(1.0 / deg[i]).sub(a[i]).mul(0.6 * on)) }
+            if turn % 8 == 7 && on > 0.0 { a[i] = over(flesh, a[i], 0.0060) }
+        }
+    }
+    for i in 0..a.len() { b[i] = b[i].add(a[i].sub(was[i])) }
+}
+/// The shorts under a tail that already lies outside them: a little deeper, in one soft move that leaves no dents.
+priv fn slipped(top: Under, flesh: Under, tri: [u32], face: [bloodshot.V3], mut a: Vec<bloodshot.V3>, mut b: Vec<bloodshot.V3>) {
+    for _ in 0..2 {
+        let go: Vec<bloodshot.V3> = []
+        for i in 0..a.len() { go.push(tucked(top, a[i], face[i], 0.05, 0.0045).sub(a[i])) }
+        let full = go.clone()
+        for _ in 0..3 {
+            let sum = go.clone()
+            let deg: Vec<f32> = []
+            for _ in 0..a.len() { deg.push(1.0) }
+            for t in 0..tri.len / 3 { for q in 0..3 {
+                let i = tri[t * 3 + q].to_u64()
+                let j = tri[t * 3 + (q + 1) % 3].to_u64()
+                sum[i] = sum[i].add(go[j]); deg[i] += 1.0
+                sum[j] = sum[j].add(go[i]); deg[j] += 1.0
+            } }
+            // What is covered keeps its full depth, what is not follows softly.
+            for i in 0..a.len() { let soft = sum[i].mul(1.0 / deg[i]); if full[i].length() < 1.0e-6 || soft.length() > full[i].length() { go[i] = soft } }
+        }
+        for i in 0..a.len() { a[i] = a[i].add(go[i]); b[i] = b[i].add(go[i]) }
+    }
+    for i in 0..a.len() {
+        let to = over(flesh, a[i], 0.0020)
+        b[i] = b[i].add(to.sub(a[i]))
+        a[i] = to
+    }
+}
+/// Put the clothes on one player for one exposure.
+priv fn dress(k: Kit, at: Moment, mut scene: bloodshot.Scene3D) {
+    let body = k.body.view_of()
+    let flesh = hide_at(k, at.open.view_of())
+    let none: Vec<f32> = []
+    let (sa, sb) = draped(k.shorts, k.flesh, none.view_of(), at)
+    if at.mend { ironed(k.shorts, flesh, mut sa, mut sb) }
+    let fa = smoothed(k.shorts.s, sa.view_of())
+    let fb = smoothed(k.shorts.s, sb.view_of())
+    let stri = k.shorts.s.tri.view_of()
+    let na = normals_of(stri, fa.view_of())
+    let low = under(fa.clone(), na.clone())
+    let top = drape(k.shirt, body, at, low, flesh, k.flesh, k.pad.view_of(), mut scene)
+    let high = smoothed(k.shorts.s, k.shorts.rest.view_of())
+    if at.mend { slipped(top, flesh, stri, na.view_of(), mut fa, mut fb) } else {
+        for _ in 0..4 { for i in 0..fa.len() {
+            let to = tucked(top, fa[i], na[i], if high[i].y > 0.95 { 0.12 } else { 0.060 }, 0.0080)
+            fb[i] = fb[i].add(to.sub(fa[i]))
+            fa[i] = to
+        } }
+    }
+    na = normals_of(stri, fa.view_of())
+    let nb = normals_of(stri, fb.view_of())
+    for s in k.shorts.shells { wear(s, mut scene, fa.view_of(), fb.view_of(), na.view_of(), nb.view_of(), at.t_open, at.t_close) }
+    let m0 = motions(k.bind.view_of(), at.open.view_of())
+    let m1 = motions(k.bind.view_of(), at.close.view_of())
+    let first = true
+    for w in k.extra {
+        let (a, _) = carried(w.rest.view_of(), w.skin, m0.view_of())
+        let (b, _) = carried(w.rest.view_of(), w.skin, m1.view_of())
+        if first {
+            first = false
+            let was = a.clone()
+            lay(mut a, top, flesh)
+            for i in 0..a.len() { b[i] = b[i].add(a[i].sub(was[i])) }
+        }
+        let fa = smoothed(w.s, a.view_of())
+        let fb = smoothed(w.s, b.view_of())
+        let tri = w.s.tri.view_of()
+        let na = normals_of(tri, fa.view_of())
+        let nb = normals_of(tri, fb.view_of())
+        for s in w.shells { wear(s, mut scene, fa.view_of(), fb.view_of(), na.view_of(), nb.view_of(), at.t_open, at.t_close) }
+    }
+}

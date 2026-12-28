@@ -1,0 +1,171 @@
+/// A competition table with its net, trestles and wheels. Table top at y = 0, long axis X, net at x = 0.
+namespace bloodshot.salle_stj
+
+priv const LONG: f32 = 1.37
+priv const WIDE: f32 = 0.7625
+priv const FLOOR: f32 = -0.76
+priv const NET: f32 = 0.1525
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn uv(u: f32, w: f32) -> bloodshot.UV3D { bloodshot.UV3D { u, v: w } }
+
+/// A square-cut timber or tube from `a` to `b`: `wide` across, `deep` towards `side`. The grain follows the length
+/// and starts at a different place for every piece.
+priv fn beam(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, side: bloodshot.V3, wide: f32, deep: f32) {
+    let x = b.sub(a).unit()
+    let z = side.sub(x.mul(side.dot(x))).unit()
+    let y = z.cross(x)
+    let hy = y.mul(0.5 * wide)
+    let hz = z.mul(0.5 * deep)
+    let l = b.sub(a).length() / TILE_M
+    let n = bloodshot.Noise { seed: 5u32 }
+    let u0 = n.hash2((a.x * 97.0 + a.y * 31.0).to_i32(), (a.z * 89.0 + b.y * 13.0).to_i32())
+    let v0 = std.f32.floor(44.0 * fract(u0 * 7.3)) / 44.0
+    let w1 = wide / TILE_M
+    let d1 = deep / TILE_M
+    m.push_quad([a.sub(hy).add(hz), b.sub(hy).add(hz), b.add(hy).add(hz), a.add(hy).add(hz)], uv(u0, v0), uv(u0 + l, v0 + w1))
+    m.push_quad([a.add(hy).sub(hz), b.add(hy).sub(hz), b.sub(hy).sub(hz), a.sub(hy).sub(hz)], uv(u0 + 0.3, v0), uv(u0 + 0.3 + l, v0 + w1))
+    m.push_quad([a.add(hy).add(hz), b.add(hy).add(hz), b.add(hy).sub(hz), a.add(hy).sub(hz)], uv(u0 + 0.6, v0), uv(u0 + 0.6 + l, v0 + d1))
+    m.push_quad([a.sub(hy).sub(hz), b.sub(hy).sub(hz), b.sub(hy).add(hz), a.sub(hy).add(hz)], uv(u0 + 0.8, v0), uv(u0 + 0.8 + l, v0 + d1))
+    m.push_quad([b.sub(hy).add(hz), b.sub(hy).sub(hz), b.add(hy).sub(hz), b.add(hy).add(hz)], uv(0.0, v0), uv(0.02, v0 + w1))
+    m.push_quad([a.sub(hy).sub(hz), a.sub(hy).add(hz), a.add(hy).add(hz), a.add(hy).sub(hz)], uv(0.0, v0), uv(0.02, v0 + w1))
+}
+priv fn rod(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, r: f32) {
+    m.push_tube(a, b, bloodshot.TubeOptions { r0: r, r1: r, segments: 14, cap: true })
+}
+
+@derive(Copy)
+priv struct TableKit {
+    top: bloodshot.MeshId, lines: bloodshot.MeshId, steel: bloodshot.MeshId, dark: bloodshot.MeshId
+    cords: bloodshot.MeshId, tape: bloodshot.MeshId
+    lacquer: bloodshot.Map3D
+}
+
+priv fn table_top() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Two halves with a hairline joint under the net.
+    m.push_beveled_aabb(v(-LONG, -0.025, -WIDE), v(-0.0012, 0.0, WIDE), 0.0025, 3)
+    m.push_beveled_aabb(v(0.0012, -0.025, -WIDE), v(LONG, 0.0, WIDE), 0.0025, 3)
+    m
+}
+priv fn table_lines() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let e: f32 = 0.0024
+    for s in [-1.0f32, 1.0] {
+        flat(mut m, v(-LONG + e, 0.0002, s * (WIDE - 0.01 - 0.5 * e)), v(LONG - e, 0.0002, s * (WIDE - 0.01 - 0.5 * e)), 0.02 - e)
+        flat(mut m, v(s * (LONG - 0.01 - 0.5 * e), 0.0003, -WIDE + e), v(s * (LONG - 0.01 - 0.5 * e), 0.0003, WIDE - e), 0.02 - e)
+    }
+    flat(mut m, v(-LONG + e, 0.0002, 0.0), v(LONG - e, 0.0002, 0.0), 0.003)
+    m
+}
+/// A painted stripe lying on a floor or a table, facing up.
+priv fn flat(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, width: f32) {
+    let d = b.sub(a).unit()
+    let s = v(-d.z, 0.0, d.x).mul(0.5 * width) // To the right of travel.
+    m.push_quad([a.add(s), b.add(s), b.sub(s), a.sub(s)], uv(0.0, 0.0), uv(b.sub(a).length() / TILE_M, width / TILE_M))
+}
+priv fn table_steel() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let up = v(0.0, 1.0, 0.0)
+    for s in [-1.0f32, 1.0] {
+        // Apron under each half.
+        let x0 = s * 0.02
+        let x1 = s * (LONG - 0.035)
+        for z in [-WIDE + 0.03, WIDE - 0.03] { beam(mut m, v(x0, -0.05, z), v(x1, -0.05, z), up, 0.02, 0.05) }
+        for x in [x0, 0.5 * (x0 + x1), x1] { beam(mut m, v(x, -0.05, -WIDE + 0.03), v(x, -0.05, WIDE - 0.03), up, 0.02, 0.05) }
+        // Trestle: four legs, a low frame, two braces.
+        for z in [-0.56f32, 0.56] {
+            beam(mut m, v(s * 1.06, -0.06, z), v(s * 1.06, FLOOR + 0.03, z), v(1.0, 0.0, 0.0), 0.03, 0.05)
+            beam(mut m, v(s * 0.26, -0.06, z), v(s * 0.26, FLOOR + 0.11, z), v(1.0, 0.0, 0.0), 0.03, 0.05)
+            beam(mut m, v(s * 0.12, FLOOR + 0.125, z), v(s * 0.62, FLOOR + 0.125, z), up, 0.03, 0.04)
+            rod(mut m, v(s * 0.30, -0.42, z), v(s * 1.04, -0.09, z), 0.009)
+            rod(mut m, v(s * 0.62, FLOOR + 0.14, z), v(s * 0.28, -0.40, z), 0.008)
+        }
+        beam(mut m, v(s * 1.06, -0.50, -0.56), v(s * 1.06, -0.50, 0.56), up, 0.025, 0.04)
+        beam(mut m, v(s * 0.26, -0.44, -0.56), v(s * 0.26, -0.44, 0.56), up, 0.025, 0.04)
+        beam(mut m, v(s * 0.62, FLOOR + 0.125, -0.56), v(s * 0.62, FLOOR + 0.125, 0.56), up, 0.025, 0.04)
+        for z in [-0.56f32, 0.56] {
+            for x in [0.14f32, 0.60] {
+                // Wheel hub and fork.
+                rod(mut m, v(s * x, FLOOR + 0.055, z - 0.022), v(s * x, FLOOR + 0.055, z + 0.022), 0.017)
+                beam(mut m, v(s * x, FLOOR + 0.12, z - 0.020), v(s * x, FLOOR + 0.05, z - 0.020), v(1.0, 0.0, 0.0), 0.003, 0.026)
+                beam(mut m, v(s * x, FLOOR + 0.12, z + 0.020), v(s * x, FLOOR + 0.05, z + 0.020), v(1.0, 0.0, 0.0), 0.003, 0.026)
+            }
+        }
+    }
+    m
+}
+priv fn table_dark() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for s in [-1.0f32, 1.0] {
+        for z in [-0.56f32, 0.56] {
+            for x in [0.14f32, 0.60] {
+                let c = v(s * x, FLOOR + 0.055, z)
+                m.push_mesh(bloodshot.Mesh3D.ring(0.018, 0.055, 0.028, 0.006, 28), bloodshot.Transform3D.align_y(c, v(0.0, 0.0, 1.0)))
+            }
+            rod(mut m, v(s * 1.06, FLOOR, z), v(s * 1.06, FLOOR + 0.035, z), 0.026)
+        }
+        // Net posts, their arms, and the screws under the table.
+        rod(mut m, v(0.0, -0.045, s * 0.9150), v(0.0, NET + 0.004, s * 0.9150), 0.0075)
+        m.push_beveled_aabb(v(-0.022, -0.005, std.f32.min(s * 0.735, s * 0.925)), v(0.022, 0.006, std.f32.max(s * 0.735, s * 0.925)), 0.003, 2)
+        m.push_beveled_aabb(v(-0.022, -0.055, std.f32.min(s * 0.735, s * 0.925)), v(0.022, -0.043, std.f32.max(s * 0.735, s * 0.925)), 0.003, 2)
+        rod(mut m, v(0.0, -0.085, s * 0.79), v(0.0, -0.03, s * 0.79), 0.006)
+        rod(mut m, v(0.0, -0.100, s * 0.79), v(0.0, -0.084, s * 0.79), 0.015)
+    }
+    m
+}
+/// The net sags a few millimetres in the middle, as the rules allow.
+priv fn sag(z: f32) -> f32 { let q = z / 0.915; -0.003 * (1.0 - q * q) }
+priv fn table_cords() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let t: f32 = 0.00055
+    let n: u64 = 144
+    for i in 1..n {
+        let z = -0.905 + 1.81 * i.to_f32() / n.to_f32()
+        m.push_box(v(-t, 0.001, z - t), v(t, NET - 0.012 + sag(z), z + t), 1.0)
+    }
+    for j in 0..11 {
+        let y = 0.004 + 0.0125 * j.to_f32()
+        for i in 0..12 {
+            let a = -0.905 + 1.81 * i.to_f32() / 12.0
+            let b = -0.905 + 1.81 * (i + 1).to_f32() / 12.0
+            let k = y / NET
+            m.push_strut(v(0.0, y + k * sag(a), a), v(0.0, y + k * sag(b), b), t, t)
+        }
+    }
+    m
+}
+priv fn table_tape() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..16 {
+        let a = -0.908 + 1.816 * i.to_f32() / 16.0
+        let b = -0.908 + 1.816 * (i + 1).to_f32() / 16.0
+        m.push_strut(v(0.0, NET - 0.0075 + sag(a), a), v(0.0, NET - 0.0075 + sag(b), b), 0.0016, 0.0075)
+    }
+    m
+}
+
+priv fn table_kit(mut g: bloodshot.Geometry3D, lacquer: bloodshot.Map3D) -> TableKit {
+    TableKit {
+        top: g.add(table_top()), lines: g.add(table_lines()), steel: g.add(table_steel()), dark: g.add(table_dark())
+        cords: g.add(table_cords()), tape: g.add(table_tape()), lacquer
+    }
+}
+
+priv fn paint(r: u8, g: u8, b: u8, roughness: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: bloodshot.V3.srgb(r, g, b), roughness, ..bloodshot.Material3D {} }
+}
+
+/// `near` keeps the lacquer detail. `shade` varies the lacquer from table to table.
+priv fn place_table(mut s: bloodshot.Scene3D, k: TableKit, at: bloodshot.Transform3D, shade: f32, near: bool) {
+    let c = bloodshot.V3.srgb(40u8, 47u8, 74u8).mul(shade)
+    // Far tables skip the lacquer picture, which only sparkles at that size.
+    s.instance(k.top, at, if near {
+        bloodshot.Material3D { albedo: c, roughness: 1.0, roughness_map: k.lacquer, triplanar_scale: 1.0, ..bloodshot.Material3D {} }
+    } else { bloodshot.Material3D { albedo: c, roughness: 0.31, ..bloodshot.Material3D {} } })
+    s.instance(k.lines, at, paint(232u8, 232u8, 226u8, 0.42))
+    s.instance(k.steel, at, bloodshot.Material3D { clearcoat: 0.4, ..paint(150u8, 154u8, 160u8, 0.34) })
+    s.instance(k.dark, at, paint(20u8, 21u8, 24u8, 0.42))
+    s.instance(k.cords, at, paint(22u8, 26u8, 40u8, 0.7))
+    s.instance(k.tape, at, paint(236u8, 234u8, 226u8, 0.75))
+}

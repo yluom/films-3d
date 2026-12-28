@@ -1,0 +1,23 @@
+/// The two shots of the serve: a slow push on the server's face, then the hammer from just above the table.
+namespace bloodshot.balle_de_match
+
+priv const CUT_SERVE: f32 = 1.6
+/// The match camera takes over here, just after the contact.
+priv const SERVE_OUT: f32 = 2.9
+
+/// Camera of the serve at match time `t`. `shot` picks the side of the cut, so a shutter never straddles it.
+priv fn serve_shot(shot: f32, t: f32) -> bloodshot.Camera3D {
+    let hand = v(std.f32.sin(1.9 * t), std.f32.sin(2.3 * t + 1.0), std.f32.sin(1.4 * t + 2.0)).mul(0.0022)
+    if shot < CUT_SERVE {
+        let u = ui.clamp01(t / CUT_SERVE)
+        let k = 0.8 * u + 0.2 * ease(u)
+        let face = v(-1.545, 0.255, -0.665)
+        let eye = v(-0.44, 0.27, -0.60).lerp(v(-0.56, 0.26, -0.58), k)
+        return bloodshot.Camera3D.photograph(eye.add(hand), face, face.sub(eye).length() - 0.09, 0.024, 0.048, 3.5)
+    }
+    let u = ui.clamp01((t - CUT_SERVE) / (SERVE_OUT - CUT_SERVE))
+    let eye = v(-0.72, 0.20, -0.14).lerp(v(-0.80, 0.15, -0.18), u)
+    // The aim rises with the toss, so the top of the ball's way stays in the picture.
+    let at = v(-1.66, 0.20, -0.66).lerp(v(-1.70, 0.35, -0.61), ease(u * 2.3))
+    bloodshot.Camera3D.photograph(eye.add(hand), at, at.sub(eye).length(), 0.024, 0.037 - 0.005 * u, 4.0)
+}

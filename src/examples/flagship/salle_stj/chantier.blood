@@ -1,0 +1,338 @@
+/// The prologue: the hall closed for works, the old sodium lamps dying, a player left in the dark, the new LED panels, the show.
+namespace bloodshot.salle_stj
+
+pub const PROLOGUE_S: f32 = 12.6
+pub const CUT_HPS: f32 = 2.6
+/// The player alone in the dark, from `CUT_HERO` to `CUT_BACK`; the panels start while his face fills the frame.
+pub const CUT_HERO: f32 = 4.1
+pub const CUT_LED: f32 = 7.75
+pub const CUT_BACK: f32 = 8.05
+pub const CUT_SHOW: f32 = 10.6
+/// The club tables make way for the match court in the dark, once the last lamp is out.
+priv const SWAP: f32 = 4.1
+/// The show runs down the hall, one arch at a time from the far end, first at `ARCH_AT`, then every `ARCH_STEP`.
+pub const ARCH_AT: f32 = 8.20
+pub const ARCH_STEP: f32 = 0.22
+/// Fan, court light, screen and neon all at once.
+pub const BIG_HIT: f32 = 9.50
+/// The magenta side trusses take over from the beam pairs of the arches.
+pub const SIDES_AT: f32 = 9.85
+/// One last breath of the whole rig in the flight.
+pub const LAST_ACCENT: f32 = 11.60
+/// Clock of the camera push only.
+pub const IGNITE: f32 = 9.90
+
+@derive(Copy)
+pub enum CueKind { LampOff, Relay, PanelOn, Whoosh, Impact }
+/// One sound to place, in prologue seconds. `pan` runs from -1 to 1.
+@derive(Copy)
+pub struct Cue { pub t: f32, pub kind: CueKind, pub pan: f32 }
+/// Lamps die from the far end, then the arches catch from the far end, the big hit, the cut to the flight, the last accent.
+pub const CUES: [Cue; 18] = [
+    Cue { t: 2.85, kind: .LampOff, pan: 0.10 }, Cue { t: 3.03, kind: .LampOff, pan: -0.10 }, Cue { t: 3.21, kind: .LampOff, pan: 0.15 }
+    Cue { t: 3.39, kind: .LampOff, pan: -0.15 }, Cue { t: 3.57, kind: .LampOff, pan: 0.20 }, Cue { t: 3.75, kind: .LampOff, pan: -0.25 }
+    Cue { t: 3.93, kind: .LampOff, pan: 0.30 }
+    Cue { t: 8.05, kind: .Relay, pan: 0.0 }
+    // `ARCH_AT + i * ARCH_STEP`, far end first.
+    Cue { t: 8.20, kind: .PanelOn, pan: 0.0 }, Cue { t: 8.42, kind: .PanelOn, pan: -0.05 }, Cue { t: 8.64, kind: .PanelOn, pan: 0.10 }
+    Cue { t: 8.86, kind: .PanelOn, pan: -0.15 }, Cue { t: 9.08, kind: .PanelOn, pan: 0.25 }, Cue { t: 9.30, kind: .PanelOn, pan: -0.35 }
+    Cue { t: 9.25, kind: .Whoosh, pan: 0.0 }
+    // `BIG_HIT`, the cut to the flight, `LAST_ACCENT`.
+    Cue { t: 9.50, kind: .Impact, pan: 0.0 }, Cue { t: 10.60, kind: .Impact, pan: -0.2 }, Cue { t: 11.60, kind: .Impact, pan: 0.0 }
+]
+
+pub struct Chantier {
+    priv notice: bloodshot.MeshId
+    priv easel: bloodshot.MeshId
+    priv alu: bloodshot.MeshId
+    priv deck: bloodshot.MeshId
+    priv rubber: bloodshot.MeshId
+    priv boxes: bloodshot.MeshId
+    priv labels: bloodshot.MeshId
+    priv red: bloodshot.MeshId
+    priv white: bloodshot.MeshId
+    priv lamp: bloodshot.MeshId
+    priv glass: bloodshot.MeshId
+    priv diffuser: bloodshot.MeshId
+    priv paper: bloodshot.Map3D
+    priv print: bloodshot.Map3D
+}
+
+priv const NOTICE_W: f32 = 0.70
+priv const NOTICE_H: f32 = 0.95
+
+priv fn club_picture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let path = "assets/club/${name}.png"
+    try { std.sys.Fs.read(path)? } catch {
+        _ => fail bloodshot.Error { kind: bloodshot.ErrorKind.Io, detail: "salle_stj: cannot read ${path}, run from the repository root" }
+    }
+}
+
+/// Rolling tower, 1.8 by 0.75 m, two decks, guard rails, castors.
+priv fn tower(mut alu: bloodshot.Mesh3D, mut deck: bloodshot.Mesh3D, mut rubber: bloodshot.Mesh3D, x: f32, z: f32) {
+    let hx: f32 = 0.38
+    let hz: f32 = 0.90
+    let r: f32 = 0.024
+    for sx in [-1.0f32, 1.0] {
+        for sz in [-1.0f32, 1.0] {
+            rod(mut alu, at(x + sx * hx, 0.20, z + sz * hz), at(x + sx * hx, 5.0, z + sz * hz), r)
+            rod(mut alu, at(x + sx * hx, 0.13, z + sz * hz), at(x + sx * hx, 0.22, z + sz * hz), 0.016)
+            rod(mut rubber, at(x + sx * hx - 0.02, 0.075, z + sz * hz), at(x + sx * hx + 0.02, 0.075, z + sz * hz), 0.075)
+        }
+        for i in 0..10 {
+            let y = 0.42 + 0.5 * i.to_f32()
+            if y < 4.95 { rod(mut alu, at(x + sx * hx, y, z - hz), at(x + sx * hx, y, z + hz), 0.018) }
+        }
+        rod(mut alu, at(x + sx * hx, 0.42, z - hz), at(x + sx * hx, 2.42, z + hz), 0.016)
+        rod(mut alu, at(x + sx * hx, 2.42, z + hz), at(x + sx * hx, 3.92, z - hz), 0.016)
+    }
+    for sz in [-1.0f32, 1.0] {
+        for i in 0..17 {
+            let y = 0.42 + 0.28 * i.to_f32()
+            rod(mut alu, at(x - hx, y, z + sz * hz), at(x + hx, y, z + sz * hz), 0.014)
+        }
+    }
+    for y in [1.95f32, 3.95] {
+        deck.push_beveled_aabb(at(x - hx + 0.03, y, z - hz), at(x + hx - 0.03, y + 0.045, z + hz), 0.004, 2)
+    }
+}
+priv fn carton(mut m: bloodshot.Mesh3D, mut l: bloodshot.Mesh3D, c: bloodshot.V3, turn: f32) {
+    // 1.30 long on local X, 0.42 deep, 0.40 high; the print sits on both long faces.
+    let p = bloodshot.Transform3D.at(c).yaw(turn)
+    let hx: f32 = 0.65
+    let hz: f32 = 0.21
+    let h: f32 = 0.40
+    m.push_beveled_box(v(hx, 0.5 * h, hz), 0.006, 2, p.compose(bloodshot.Transform3D.at(v(0.0, 0.5 * h, 0.0))))
+    for s in [-1.0f32, 1.0] {
+        let z = s * (hz + 0.0012)
+        let k = 0.39
+        l.push_quad([p.point(v(-s * k, 0.005, z)), p.point(v(s * k, 0.005, z)), p.point(v(s * k, 0.395, z)), p.point(v(-s * k, 0.395, z))], uv(0.0, 0.0), uv(1.0, 1.0))
+    }
+}
+/// Warning ribbon between two points: 7.5 cm wide, slanted stripes, a sag and a slow twist.
+priv fn ribbon(mut red: bloodshot.Mesh3D, mut white: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, drop: f32, twist: f32) {
+    let n: u64 = 96
+    let long = b.sub(a).length()
+    let run = b.sub(a).unit()
+    let side = run.cross(v(0.0, 1.0, 0.0)).unit()
+    for i in 0..n {
+        for j in 0..4 {
+            let e = [uv(i.to_f32(), j.to_f32()), uv((i + 1).to_f32(), j.to_f32()), uv((i + 1).to_f32(), (j + 1).to_f32()), uv(i.to_f32(), (j + 1).to_f32())]
+            let c = [a, a, a, a]
+            for q in 0..4 {
+                let w = e[q].v / 4.0 - 0.5
+                // Shear the cells so the stripes slant.
+                let u = std.f32.clamp((e[q].u + 1.6 * (e[q].v / 4.0 - 0.5)) / n.to_f32(), 0.0, 1.0)
+                let th = twist * std.f32.sin(5.0 * u + 0.6) * std.f32.sin(std.f32.PI * u)
+                let mid = a.lerp(b, u).add(v(0.0, -4.0 * drop * u * (1.0 - u), 0.0))
+                c[q] = mid.add(v(0.0, std.f32.cos(th) * w * 0.075, 0.0)).add(side.mul(std.f32.sin(th) * w * 0.075))
+            }
+            let stripe = std.f32.floor(e[0].u * long / n.to_f32() / 0.10).to_i64() % 2 == 0
+            if stripe {
+                red.push_quad(c, uv(0.0, 0.0), uv(1.0, 1.0))
+                red.push_quad([c[3], c[2], c[1], c[0]], uv(0.0, 0.0), uv(1.0, 1.0))
+            } else {
+                white.push_quad(c, uv(0.0, 0.0), uv(1.0, 1.0))
+                white.push_quad([c[3], c[2], c[1], c[0]], uv(0.0, 0.0), uv(1.0, 1.0))
+            }
+        }
+    }
+}
+
+/// Build the works: notice board, tower, boxes, ribbon and the dismounted lamp. Call once, next to `hall`.
+pub fn chantier(mut g: bloodshot.Geometry3D) -> Chantier needs { std.sys.Fs } fails { bloodshot.Error } {
+    let paper = g.encoded_image(club_picture("chantier-affiche")?.view_of())?.clamp()
+    let print = g.encoded_image(club_picture("chantier-carton")?.view_of())?.clamp()
+    let _ = club_picture("chantier-ecran")?
+    let notice = bloodshot.Mesh3D {}
+    let hw = 0.5 * NOTICE_W
+    notice.push_quad([v(-hw, 0.14, 0.0165), v(hw, 0.14, 0.0165), v(hw, 0.14 + NOTICE_H, 0.0165), v(-hw, 0.14 + NOTICE_H, 0.0165)], uv(0.0, 0.0), uv(1.0, 1.0))
+    // A folding pavement board: two leaves, rounded rims, short feet.
+    let easel = bloodshot.Mesh3D {}
+    for e in [-1.0f32, 1.0] {
+        rod(mut easel, v(e * (hw + 0.014), 0.0, 0.004), v(e * (hw + 0.014), 0.14 + NOTICE_H + 0.03, 0.004), 0.016)
+        rod(mut easel, v(e * (hw + 0.014), 0.0, -0.52), v(e * (hw + 0.014), 0.14 + NOTICE_H + 0.03, -0.02), 0.016)
+    }
+    rod(mut easel, v(-hw - 0.014, 0.125, 0.004), v(hw + 0.014, 0.125, 0.004), 0.014)
+    rod(mut easel, v(-hw - 0.014, 0.17 + NOTICE_H, 0.004), v(hw + 0.014, 0.17 + NOTICE_H, 0.004), 0.016)
+    easel.push_beveled_aabb(v(-hw, 0.13, -0.004), v(hw, 0.15 + NOTICE_H, 0.0155), 0.002, 1)
+
+    let alu = bloodshot.Mesh3D {}
+    let deck = bloodshot.Mesh3D {}
+    let rubber = bloodshot.Mesh3D {}
+    tower(mut alu, mut deck, mut rubber, -7.0, -1.75)
+    let boxes = bloodshot.Mesh3D {}
+    let labels = bloodshot.Mesh3D {}
+    carton(mut boxes, mut labels, at(-6.0, 0.0, -0.15), 1.52)
+    carton(mut boxes, mut labels, at(-6.02, 0.402, -0.10), 1.60)
+    carton(mut boxes, mut labels, at(-5.98, 0.804, -0.19), 1.47)
+    carton(mut boxes, mut labels, at(-7.0, 1.998, -1.75), 1.57)
+    let red = bloodshot.Mesh3D {}
+    let white = bloodshot.Mesh3D {}
+    ribbon(mut red, mut white, at(-6.60, 0.98, -0.88), at(-7.4, 0.95, 3.6), 0.10, 0.9)
+    ribbon(mut red, mut white, at(-6.60, 0.92, -2.66), at(-5.9, 0.98, -5.2), 0.12, 1.1)
+
+    // The old lamp on its side: housing, cooling fins, glass, a curl of cable.
+    let lamp = bloodshot.Mesh3D {}
+    let glass = bloodshot.Mesh3D {}
+    let m = bloodshot.Transform3D.at(at(-4.55, 0.165, -0.62)).yaw(1.15).pitch(-0.42)
+    let shell = bloodshot.Mesh3D {}
+    for e in [-1.0f32, 1.0] {
+        beam(mut shell, v(-0.23, e * 0.16, 0.02), v(0.23, e * 0.16, 0.02), v(0.0, 0.0, 1.0), 0.012, 0.18)
+        beam(mut shell, v(e * 0.225, -0.16, 0.02), v(e * 0.225, 0.16, 0.02), v(0.0, 0.0, 1.0), 0.012, 0.18)
+    }
+    shell.push_beveled_aabb(v(-0.17, -0.12, -0.24), v(0.17, 0.12, -0.07), 0.012, 2)
+    for i in 0..7 { let x = -0.15 + 0.05 * i.to_f32(); beam(mut shell, v(x, -0.13, -0.16), v(x, 0.13, -0.16), v(0.0, 0.0, 1.0), 0.006, 0.18) }
+    lamp.push_mesh(shell, m)
+    for i in 0..30 {
+        let q = i.to_f32() / 29.0
+        let n = (i + 1).to_f32() / 29.0
+        let c0 = at(-4.72 - 0.35 * q, 0.008, -0.80 - 0.25 * q + 0.13 * std.f32.sin(7.0 * q))
+        let c1 = at(-4.72 - 0.35 * n, 0.008, -0.80 - 0.25 * n + 0.13 * std.f32.sin(7.0 * n))
+        if i < 29 { rod(mut lamp, c0, c1, 0.006) }
+    }
+    glass.push_quad([m.point(v(-0.22, -0.155, 0.095)), m.point(v(0.22, -0.155, 0.095)), m.point(v(0.22, 0.155, 0.095)), m.point(v(-0.22, 0.155, 0.095))], uv(0.0, 0.0), uv(1.0, 1.0))
+
+    // One unpacked panel leans on the boxes.
+    let diffuser = bloodshot.Mesh3D {}
+    let lean = bloodshot.Transform3D.at(at(-5.62, 0.0, -0.95)).yaw(1.38).pitch(-0.24)
+    diffuser.push_quad([lean.point(v(-0.15, 0.012, 0.008)), lean.point(v(0.15, 0.012, 0.008)), lean.point(v(0.15, 1.212, 0.008)), lean.point(v(-0.15, 1.212, 0.008))], uv(0.0, 0.0), uv(1.0, 1.0))
+    alu.push_mesh(bloodshot.Mesh3D.slab_segs(v(0.324, 1.224, 0.012), 0.002, 2), lean.compose(bloodshot.Transform3D.at(v(0.0, 0.612, 0.0))))
+
+    Chantier {
+        notice: g.add(move notice), easel: g.add(move easel), alu: g.add(move alu), deck: g.add(move deck), rubber: g.add(move rubber)
+        boxes: g.add(move boxes), labels: g.add(move labels), red: g.add(move red), white: g.add(move white)
+        lamp: g.add(move lamp), glass: g.add(move glass), diffuser: g.add(move diffuser), paper, print
+    }
+}
+
+priv fn notice_at() -> bloodshot.Transform3D { bloodshot.Transform3D.at(at(-4.75, 0.0, 0.98)).yaw(1.42).pitch(-0.13) }
+
+/// Place the works. They belong to the first shot only.
+pub fn place_chantier(c: Chantier, mut s: bloodshot.Scene3D) {
+    let still = bloodshot.Transform3D {}
+    s.instance(c.notice, notice_at(), bloodshot.Material3D { albedo: v(0.90, 0.90, 0.90), albedo_map: c.paper, roughness: 0.42, ..bloodshot.Material3D {} })
+    s.instance(c.easel, notice_at(), paint(34u8, 35u8, 38u8, 0.38))
+    s.instance(c.alu, still, bloodshot.Material3D { metallic: 1.0, ..paint(196u8, 200u8, 204u8, 0.34) })
+    s.instance(c.deck, still, paint(120u8, 86u8, 54u8, 0.6))
+    s.instance(c.rubber, still, paint(26u8, 27u8, 30u8, 0.6))
+    s.instance(c.boxes, still, paint(178u8, 133u8, 86u8, 0.72))
+    s.instance(c.labels, still, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), albedo_map: c.print, roughness: 0.72, ..bloodshot.Material3D {} })
+    s.instance(c.red, still, bloodshot.Material3D { diffuse_transmission: 0.25, ..paint(206u8, 26u8, 24u8, 0.32) })
+    s.instance(c.white, still, bloodshot.Material3D { diffuse_transmission: 0.25, ..paint(238u8, 236u8, 230u8, 0.32) })
+    s.instance(c.lamp, still, paint(58u8, 58u8, 60u8, 0.45))
+    s.instance(c.glass, still, bloodshot.Material3D { clearcoat: 1.0, coat_roughness: 0.05, ..paint(96u8, 84u8, 62u8, 0.2) })
+    s.instance(c.diffuser, still, paint(232u8, 234u8, 236u8, 0.42))
+}
+
+priv fn view(eye: bloodshot.V3, aim: bloodshot.V3, sharp: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let focus = std.f32.max(sharp.sub(eye).dot(aim.sub(eye).unit()), 0.12)
+    bloodshot.Camera3D.photograph(eye, aim, focus, 0.024, focal, stop)
+}
+/// `shot` picks the shot (the opening time of the exposure); `t` is the instant inside it.
+pub fn prologue_camera(shot: f32, t: f32) -> bloodshot.Camera3D {
+    let h = v(std.f32.sin(1.7 * t), std.f32.sin(2.1 * t + 1.0), std.f32.sin(1.3 * t + 2.0)).mul(0.0035)
+    if shot < CUT_HPS {
+        let u = t / CUT_HPS
+        let k = 0.65 * u + 0.35 * ramp(0.0, 1.0, u)
+        let eye = at(-1.95, 1.12, 0.10).lerp(at(-2.72, 0.98, 0.42), k)
+        return view(eye.add(h), at(-5.0, 0.86, 0.42).lerp(at(-5.0, 0.76, 0.62), k), at(-4.75, 0.6, 0.98), 0.035, 2.0)
+    }
+    if shot >= CUT_BACK && shot < CUT_SHOW {
+        // The same viewpoint again, then a push toward the player who finds himself on a match court.
+        let k = ramp(CUT_BACK + 0.35, IGNITE + 0.35, t)
+        let u = ramp(0.0, 1.0, k)
+        let eye = at(-19.974, 5.7825, -10.104).lerp(at(-8.6, 2.15, -4.3), u)
+        let away = at(-5.9, 3.15, -2.75)
+        let aim = away.lerp(at(-0.6, 1.0, 0.1), u)
+        return bloodshot.Camera3D { roll_deg: -0.87 * (1.0 - u), ..bloodshot.Camera3D.photograph(eye.add(h), aim, eye.distance(at(-2.6, 1.0, 0.0)), 0.024, 0.031536 - 0.002 * u, 6.3) }
+    }
+    if shot < CUT_SHOW {
+        // The viewpoint of the club photo, held: the lamps die arch after arch, the dark, the panels.
+        let u = (t - CUT_HPS) / (CUT_SHOW - CUT_HPS)
+        return photo_camera(0.55 * (1.0 - ramp(0.0, 1.0, u)))
+    }
+    // The show has just caught in the same frame: a flight over the court, past the rig, in on the table.
+    let u = std.f32.clamp((t - CUT_SHOW) / (PROLOGUE_S - CUT_SHOW), 0.0, 1.0)
+    let eye = bezier(at(5.0, 4.0, 6.0), at(3.6, 3.1, 7.4), at(0.2, 2.1, 7.4), at(-0.9, 1.72, 4.6), ramp(0.0, 1.0, u))
+    let aim = at(-2.4, 3.6, -5.0).lerp(at(-0.35, 1.30, -1.0), ramp(0.05, 0.75, u))
+    view(eye.add(h), aim, at(0.0, 0.7, 0.4), 0.022 + 0.002 * u, 4.0)
+}
+
+/// One sodium lamp bay: steady, then a quick fall. The lamp face is so bright that a longer tail would still read as lit.
+priv fn hps_level(i: u64, t: f32) -> f32 {
+    let off = CUES[6 - i].t
+    if t < off { return 1.0 }
+    let d = t - off
+    0.97 * std.f32.exp(-d / 0.045) + 0.03 * std.f32.exp(-d / 0.09)
+}
+/// The blue hour outside: it is evening from the first view on, and it only gets a little darker.
+priv fn blue_hour(t: f32) -> f32 { 2.3 - 1.3 * ramp(1.8, 4.1, t) }
+/// The hall shows its match colours from the moment the wide comes back; the cut hides the change.
+priv fn slide(t: f32) -> f32 { if t < CUT_BACK { 0.0 } else { 1.0 } }
+/// A quick rise at `at_s`, then a long fall.
+priv fn breath(t: f32, at_s: f32) -> f32 {
+    let d = t - at_s
+    if d <= 0.0 { 0.0 } else { (1.0 - std.f32.exp(-d / 0.05)) * std.f32.exp(-d / 0.45) }
+}
+
+/// State of the rig at prologue time `t`. The hall never comes back in white: dark, then the show.
+pub fn prologue_leds(t: f32) -> LedState {
+    // The panels are hung in the dark, once the old side lamps are out.
+    if t < SWAP { return LedState { wave: 0.0, hung: false } }
+    if t < CUT_BACK { return LedState { sweep: t - PROLOGUE_S, dressed: true } }
+    let arch = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..6 {
+        let at_s = ARCH_AT + ARCH_STEP * (5 - i).to_f32()
+        arch[i] = ramp(at_s, at_s + 0.16, t) * (1.0 + 0.45 * breath(t, at_s))
+    }
+    let court = ramp(BIG_HIT, BIG_HIT + 0.20, t)
+    // Court and public come up with the arches; the hit does the rest.
+    let dawn = ramp(ARCH_AT - 0.05, BIG_HIT - 0.15, t)
+    LedState {
+        show: 1.0, sweep: t - PROLOGUE_S, dressed: true, crowd: 0.25 + 0.75 * dawn, arch, pairs: 1.0 - ramp(BIG_HIT, SIDES_AT, t), night: if t < CUT_SHOW { 55.0 - 37.0 * ramp(8.6, BIG_HIT, t) } else { 1.0 }
+        fan: ramp(BIG_HIT, BIG_HIT + 0.40, t), heads: ramp(BIG_HIT, BIG_HIT + 0.40, t), sides: ramp(SIDES_AT, SIDES_AT + 0.35, t), screen: ramp(BIG_HIT, BIG_HIT + 0.25, t)
+        key: 0.10 + 0.50 * dawn + 0.40 * court, accent: (if t < CUT_SHOW { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_SHOW { 1.0 + 0.7 * court } else { 1.0 }
+        // The flight ends inside the blue beam, with the visitor behind it: the beam goes down on the way there.
+        veil: 1.0 - 0.92 * ramp(11.333, 12.0, t)
+    }
+}
+
+/// Match seconds: the winner lands, then the close view of our player opens and gives way to the last wide view.
+pub const WINNER_LANDS: f32 = 8.43
+pub const JOY_IN: f32 = 9.0
+pub const JOY_OUT: f32 = 10.54
+/// Panels during the match, `t` in match seconds. The beams carry on from the prologue.
+pub fn match_leds(t: f32) -> LedState { LedState { white: 0.0, show: 1.0, sweep: t, dressed: true, key: 1.0, crowd: 1.0, joy: t - WINNER_LANDS, feet: t >= JOY_IN, solo: if t >= JOY_IN && t < JOY_OUT { 1.0 } else { 0.0 }, finale: ramp(JOY_OUT, JOY_OUT + 0.7, t) } }
+
+/// Trace settings of the prologue: `trace()` with the show haze.
+pub fn prologue_trace(t: f32) -> bloodshot.Trace3D {
+    // From the end of the hall the first arches stand past the usual reach of the haze.
+    let air = show_air(prologue_leds(t).show, t)
+    let far = t >= CUT_BACK && t < CUT_SHOW
+    bloodshot.Trace3D { air: bloodshot.Air3D { distance: if far { 38.0 } else { air.distance }, ..air }, exposure: 0.74, ..trace() }
+}
+pub fn match_trace(t: f32) -> bloodshot.Trace3D { bloodshot.Trace3D { air: show_air(0.8, PROLOGUE_S + t), ..trace() } }
+
+/// Hall lights at prologue time `t`: tired lamps, bays dying from the far end, dusk, then the court key on the table.
+pub fn prologue_mood(t: f32) -> Mood {
+    let bays = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if t < 5.0 { for i in 0..7 { let l = hps_level(i, t); bays[i] = if l < 0.002 { 0.0 } else { l } } }
+    let court = if t < CUT_LED { 0.35 * (1.0 - ramp(2.7, 3.6, t)) } else { 0.0 }
+    Mood { day: 0.0, hps: 1.0, bays, court, glow: if t < CUT_BACK { 0.0 } else { 0.10 + 0.40 * ramp(CUT_BACK, 9.3, t) + 0.50 * ramp(BIG_HIT, BIG_HIT + 0.25, t) }, dusk: blue_hour(t), club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
+}
+/// Hall lights of the match in the show look: no sodium, only a trace of dusk in the high windows.
+pub fn match_mood() -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: 1.0, dusk: 0.45, stands: true } }
+
+/// Film grade at film time `t`: the show has denser colour than the working hall, and takes over at `CUT_BACK`.
+pub fn film_grade(t: f32) -> bloodshot.gpu.CinemaGrade {
+    let k = slide(t)
+    let base = grade()
+    bloodshot.gpu.CinemaGrade {
+        log_contrast: base.log_contrast + 0.14 * k, subtractive_sat: base.subtractive_sat + (0.35 - base.subtractive_sat) * k
+        bloom_threshold: 1.6, bloom_intensity: 0.045, bloom_radius_px: 26.0, star_intensity: 0.0
+        halation_threshold: 1.5, halation_intensity: 0.05, layered_halation: true
+        ca_px: 0.35, vignette: 0.24, grain: 0.012, grain_size_px: 1.5, grain_chroma: 0.25, grain_seed: (t * 30.0 + 0.5).to_u32() + 1u32
+        ..base
+    }
+}

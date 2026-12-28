@@ -1,0 +1,213 @@
+/// Indoor shoes and crew socks, cut from distance fields like the clothes and bent at the toe bone.
+namespace bloodshot.balle_de_match
+
+/// Half width, inward shift and height of the shoe along the foot, `x` from the ankle axis.
+priv fn last(x: f32) -> (f32, f32, f32) {
+    let t = ui.clamp01((x + 0.092) / 0.294)
+    let w: [f32; 9] = [0.012, 0.0335, 0.0365, 0.0355, 0.0400, 0.0465, 0.0480, 0.0400, 0.012]
+    let c: [f32; 9] = [0.0, 0.0, 0.0, 0.002, 0.003, 0.003, 0.0, -0.005, -0.010]
+    let h: [f32; 9] = [0.062, 0.082, 0.090, 0.092, 0.086, 0.070, 0.055, 0.046, 0.034]
+    let q = t * 8.0
+    let i = std.num.min(q.to_u64(), 7u64)
+    let u = step3(0.0, 1.0, q - i.to_f32()) * 0.5 + (q - i.to_f32()) * 0.5
+    (mix(w[i], w[i + 1], u), mix(c[i], c[i + 1], u), mix(h[i], h[i + 1], u))
+}
+@derive(Copy)
+priv struct Upper { grow: f32 }
+impl bloodshot.SdfField for Upper {
+    fn dist(f: Upper, p: bloodshot.V3) -> f32 {
+        let (w, c, h) = last(p.x)
+        let z = std.f32.abs(p.z - c) / (w + f.grow)
+        let y = std.f32.max(p.y - 0.012, 0.0) / (h - 0.012 + f.grow)
+        let k = std.f32.pow(std.f32.pow(z, 2.5) + std.f32.pow(y, 2.5), 0.4)
+        let ends = std.f32.max(-0.090 - f.grow - p.x, p.x - 0.200 - f.grow)
+        let foot = std.f32.max((k - 1.0) * std.f32.min(w, h) * 0.8, ends)
+        let ankle = std.f32.max(hoop(p.x + 0.006, p.z, 0.052 + f.grow, 0.040 + f.grow), 0.05 - p.y)
+        std.f32.max(smin(foot, ankle, 0.035), 0.006 - p.y)
+    }
+}
+@derive(Copy)
+priv struct Sole {}
+impl bloodshot.SdfField for Sole {
+    fn dist(f: Sole, p: bloodshot.V3) -> f32 {
+        let _ = f
+        let (w, c, _) = last(p.x)
+        let side = std.f32.abs(p.z - c) - w - 0.0045
+        let ends = std.f32.max(-0.0945 - p.x, p.x - 0.2045)
+        // The rubber climbs a little at the toe.
+        let top = 0.021 + 0.010 * step3(0.15, 0.20, p.x) + 0.006 * step3(-0.03, -0.09, p.x)
+        let a = std.f32.max(side, ends) + 0.004
+        let b = std.f32.abs(p.y - top * 0.5) - top * 0.5 + 0.004
+        std.f32.min(std.f32.max(a, b), 0.0) + std.f32.sqrt(std.f32.max(a, 0.0) * std.f32.max(a, 0.0) + std.f32.max(b, 0.0) * std.f32.max(b, 0.0)) - 0.004
+    }
+}
+@derive(Copy)
+priv struct Sock { lean: f32 }
+impl bloodshot.SdfField for Sock {
+    fn dist(f: Sock, p: bloodshot.V3) -> f32 {
+        let rows: [[f32; 3]; 5] = [[0.05, 0.047, 0.036], [0.10, 0.044, 0.039], [0.14, 0.043, 0.041], [0.21, 0.049, 0.0475], [0.30, 0.056, 0.052]]
+        let (front, side) = girth(rows, p.y)
+        // Two soft slouch rolls above the shoe, then the ribbed cuff.
+        let roll = 0.0016 * std.f32.sin(p.y * 260.0 + 2.0 * std.f32.sin(8.0 * p.z / 0.04)) * (1.0 - step3(0.13, 0.17, p.y))
+        std.f32.max(hoop(p.x + 0.004 - f.lean * (p.y - 0.08), p.z, front + roll, side + roll), 0.055 - p.y)
+    }
+}
+
+/// Seat a sheet modelled around one ankle on both feet.
+priv fn seat(s: Sheet, bind: [bloodshot.Transform3D], right: bool) -> Sheet {
+    let an = bind[if right { FOOT_R } else { FOOT_L }].origin
+    let p: Vec<bloodshot.V3> = []
+    let tri: Vec<u32> = []
+    for q in s.p { p.push(v(an.x + q.x, q.y, an.z + (if right { q.z } else { -q.z }))) }
+    for t in 0..s.tri.len() / 3 {
+        let a = s.tri[t * 3]
+        let b = s.tri[t * 3 + 1]
+        let c = s.tri[t * 3 + 2]
+        tri.push(a)
+        if right { tri.push(b); tri.push(c) } else { tri.push(c); tri.push(b) }
+    }
+    Sheet { p: move p, tri: move tri, part: s.part.clone(), lock: s.lock.clone() }
+}
+priv fn grip(p: [bloodshot.V3], bind: [bloodshot.Transform3D], right: bool, sock: bool) -> Skin {
+    let foot = if right { FOOT_R } else { FOOT_L }
+    let ball = bind[foot + 1].origin.x
+    let skin = Skin { joint: [], weight: [] }
+    for q in p {
+        let toe = step3(ball - 0.030, ball + 0.030, q.x)
+        let shin = if sock { step3(0.075, 0.125, q.y) } else { 0.55 * step3(0.080, 0.120, q.y) }
+        bond(mut skin, [(foot, (1.0 - toe) * (1.0 - shin)), (foot + 1, toe * (1.0 - shin)), (foot - 1, shin)])
+    }
+    skin
+}
+/// Round cord through the given points.
+priv fn cord(mut s: Sheet, path: [bloodshot.V3], r: f32, flat: f32) {
+    let sides: u64 = 6
+    let base = s.p.len().to_u32()
+    for i in 0..path.len {
+        let a = path[if i == 0 { 0 } else { i - 1 }]
+        let b = path[std.num.min(i + 1, path.len - 1)]
+        let t = b.sub(a).unit()
+        let side = t.cross(UP).unit()
+        let up = side.cross(t)
+        for k in 0..sides {
+            let q = std.f32.TAU * k.to_f32() / sides.to_f32()
+            s.p.push(path[i].add(side.mul(r * std.f32.cos(q))).add(up.mul(r * flat * std.f32.sin(q))))
+            s.lock.push(false)
+        }
+    }
+    let n = sides.to_u32()
+    for i in 0..path.len.to_u32() - 1u32 { for k in 0..n {
+        let a = base + i * n + k
+        let b = base + i * n + (k + 1u32) % n
+        for q in [a, a + n, b, b, a + n, b + n] { s.tri.push(q) }
+        s.part.push(0u8); s.part.push(0u8)
+    } }
+}
+/// Top of the shoe at (x, z), found by walking down onto the field.
+priv fn instep(f: Upper, x: f32, z: f32) -> bloodshot.V3 {
+    let y: f32 = 0.14
+    for _ in 0..60 { y -= std.f32.max(f.dist(v(x, y, z)), 0.0) * 0.6 }
+    v(x, y, z)
+}
+
+priv fn mouth(p: bloodshot.V3) -> f32 { p.y - (0.084 + 0.016 * step3(-0.045, -0.085, p.x) + 0.020 * step3(0.01, 0.06, p.x)) }
+/// Tongue slot, wider towards the ankle.
+priv fn slot(p: bloodshot.V3) -> f32 {
+    let (_, c, _) = last(p.x)
+    std.f32.min(0.0125 + 0.05 * std.f32.max(0.07 - p.x, 0.0) - std.f32.abs(p.z - c), std.f32.min(0.122 - p.x, p.y - 0.045))
+}
+priv fn side_uv(p: bloodshot.V3) -> bloodshot.UV3D { bloodshot.UV3D { u: (p.x + p.z * 0.6) / 0.3, v: p.y / 0.3 } }
+priv fn cobble(mut g: bloodshot.Geometry3D, b: Build, home: bool, mut out: Vec<Worn>) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let bind = bind_pose(b)
+    let lo = v(-0.125, -0.02, -0.075)
+    let hi = v(0.235, 0.16, 0.075)
+    let knit = net(Upper { grow: 0.0 }, lo, hi, 0.0080)?
+    cut(mut knit, |p| mouth(p), 0u8)
+    let skinny = net(Upper { grow: 0.0014 }, lo, hi, 0.0070)?
+    cut(mut skinny, |p| mouth(p), 0u8)
+    cut(mut skinny, |p| slot(p), 0u8)
+    // The overlay leaves two mesh windows open: forefoot and quarter.
+    cut(mut skinny, |p| {
+        let top = instep_line(p.x)
+        let window = std.f32.min(std.f32.min(p.x - 0.052, 0.148 - p.x + 0.4 * (p.y - 0.03)), std.f32.min(top - 0.010 - p.y, p.y - 0.030))
+        let quarter = std.f32.min(std.f32.min(p.x + 0.036 + 0.25 * p.y, 0.030 - p.x), std.f32.min(0.070 - p.y, p.y - 0.036))
+        std.f32.max(window, quarter)
+    }, 0u8)
+    let sole = net(Sole {}, lo, hi, 0.0070)?
+    cut(mut sole, |p| p.y - 0.0115, 1u8)
+    let sock = net(Sock { lean: bind[SHIN_R].y.x / bind[SHIN_R].y.y }, v(-0.10, 0.03, -0.075), v(0.08, 0.32, 0.075), 0.0080)?
+    cut(mut sock, |p| p.y - 0.205, 0u8)
+    cut(mut sock, |p| 0.060 - p.y, 0u8)
+    cut(mut sock, |p| p.y - 0.165, 1u8)
+
+    let f = Upper { grow: 0.0014 }
+    let laces = Sheet { p: [], tri: [], part: [], lock: [] }
+    for i in 0..5 {
+        let x = 0.068 + 0.0105 * i.to_f32()
+        let (_, c, _) = last(x)
+        for side in [1.0f32, -1.0f32] {
+            let path: Vec<bloodshot.V3> = []
+            for k in 0..11 {
+                let u = k.to_f32() / 10.0
+                let z = c + side * mix(-0.019, 0.019, u)
+                let q = instep(f, x - 0.0105 * u, z)
+                let lift = 0.0014 + 0.0018 * std.f32.sin(std.f32.PI * u) * (if side > 0.0 { 1.0 } else { 0.5 })
+                path.push(q.add(UP.mul(if k == 0 || k == 10 { -0.002 } else { lift })))
+            }
+            cord(mut laces, path.view_of(), 0.0026, 0.5)
+        }
+    }
+    // Bow.
+    let knot = instep(f, 0.060, 0.003).add(UP.mul(0.004))
+    for side in [1.0f32, -1.0f32] {
+        let path: Vec<bloodshot.V3> = []
+        for k in 0..15 {
+            let u = k.to_f32() / 14.0
+            let a = std.f32.TAU * u
+            let r = 0.014 * std.f32.sin(a * 0.5)
+            let q = knot.add(v(0.016 * std.f32.sin(a) * 0.6 + 0.012 * std.f32.sin(a * 0.5), 0.0, side * 2.0 * r))
+            let on = instep(f, q.x, q.z)
+            path.push(v(q.x, std.f32.max(on.y + 0.003, mix(knot.y, on.y + 0.003, std.f32.min(4.0 * std.f32.min(u, 1.0 - u), 1.0))), q.z))
+        }
+        cord(mut laces, path.view_of(), 0.0024, 0.55)
+        let tail: Vec<bloodshot.V3> = []
+        for k in 0..8 {
+            let u = k.to_f32() / 7.0
+            let q = instep(f, knot.x + 0.034 * u, knot.z + side * (0.004 + 0.020 * u))
+            tail.push(q.add(UP.mul(0.003 + 0.002 * (1.0 - u))))
+        }
+        cord(mut laces, tail.view_of(), 0.0022, 0.55)
+    }
+    let cloth = bloodshot.Material3D {
+        albedo: if home { bloodshot.V3.srgb(24u8, 23u8, 27u8) } else { bloodshot.V3.srgb(226u8, 230u8, 234u8) }, roughness: 0.75
+        grain: .WeavePlain, texture_scale: 210.0, texture_strength: 1.0, diffuse_roughness: 0.4
+    }
+    let skin = bloodshot.Material3D { albedo: if home { bloodshot.V3.srgb(236u8, 234u8, 232u8) } else { bloodshot.V3.srgb(30u8, 52u8, 98u8) }, roughness: 0.42, specular_weight: 1.0 }
+    let gum = bloodshot.Material3D { albedo: bloodshot.V3.srgb(176u8, 112u8, 58u8), roughness: 0.45 }
+    let foam = bloodshot.Material3D { albedo: bloodshot.V3.srgb(238u8, 236u8, 230u8), roughness: 0.6 }
+    let cotton = bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(236u8, 236u8, 234u8), roughness: 0.85, grain: .Knit, texture_scale: 230.0, texture_strength: 0.8
+        fuzz_weight: 0.3, diffuse_roughness: 0.7
+    }
+    let lace = bloodshot.Material3D { albedo: if home { bloodshot.V3.srgb(212u8, 20u8, 121u8) } else { bloodshot.V3.srgb(240u8, 240u8, 240u8) }, roughness: 0.7, grain: .WeavePlain, texture_scale: 260.0, texture_strength: 0.7 }
+    let pieces: [Sheet] = [prune(knit), prune(skinny), prune(sole), prune(sock), move laces]
+    for right in [true, false] {
+        for i in 0..pieces.len {
+            let s = seat(pieces[i], bind.view_of(), right)
+            let k = smooth(s)
+            let fine = smoothed(k, s.p.view_of())
+            let at = fine.view_of()
+            let shells: Vec<Shell> = match i {
+                0 => [shell(mut g, k, at, 0u8, 0u8, 0.004, 12, |p, _| side_uv(p), cloth.clone())?]
+                1 => [shell(mut g, k, at, 0u8, 0u8, 0.0014, 1, |p, _| side_uv(p), skin.clone())?]
+                2 => [shell(mut g, k, at, 1u8, 0u8, 0.0, 0, |p, _| side_uv(p), gum.clone())?, shell(mut g, k, at, 1u8, 1u8, 0.0, 0, |p, _| side_uv(p), foam.clone())?]
+                3 => [shell(mut g, k, at, 0u8, 0u8, 0.002, 8, |p, _| side_uv(p), cotton.clone())?]
+                _ => [shell(mut g, k, at, 0u8, 0u8, 0.0, 0, |p, _| side_uv(p), lace.clone())?]
+            }
+            let hold = grip(s.p.view_of(), bind.view_of(), right, i == 3)
+            out.push(Worn { rest: s.p.clone(), skin: move hold, s: move k, shells: move shells })
+        }
+    }
+}
+/// Height of the instep along the foot.
+priv fn instep_line(x: f32) -> f32 { let (_, _, h) = last(x); h }

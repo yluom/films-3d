@@ -1,0 +1,142 @@
+/// Bind pose, skin weights and dual-quaternion skinning shared by the body, the kit and the shoes.
+/// Bind space: the player stands on y = 0, looks along +X, up is +Y, their right hand is on +Z. Metres.
+/// Bone frames: +Y runs down the bone. +Z is the front of the trunk, the head, the thighs and the shins,
+/// the inside of the elbow on the arms, the palm normal on both hands, and up on the feet.
+namespace bloodshot.balle_de_match
+
+/// The A-pose every mesh is modelled in: arms 45 degrees out, elbows and knees just unlocked.
+priv fn bind_pose(b: Build) -> Vec<bloodshot.Transform3D> {
+    let front = v(1.0, 0.0, 0.0)
+    let right = v(0.0, 0.0, 1.0)
+    let hips = v(0.0, b.thigh + b.shin + b.ankle + 0.015, 0.0)
+    let p1 = hips.add(UP.mul(b.waist))
+    let p2 = p1.add(UP.mul(b.rib))
+    let neck = p2.add(UP.mul(b.top))
+    let skull = neck.add(UP.mul(b.neck)).add(front.mul(0.018))
+    let out: Vec<bloodshot.Transform3D> = [bone(hips, p1, front), bone(p1, p2, front), bone(p2, neck, front), bone(neck, skull, front), bone(skull, skull.add(UP), front)]
+    let stern = neck.sub(UP.mul(0.045))
+    for f in [1.0f32, -1.0f32] {
+        let a = right.mul(f)
+        let sh = stern.add(a.mul(b.shoulder)).sub(UP.mul(0.01))
+        let d = a.mul(0.7071).sub(UP.mul(0.7071))
+        let el = sh.add(d.mul(b.arm)).sub(front.mul(0.012))
+        let wr = el.add(d.mul(b.fore)).add(front.mul(0.020))
+        let palm_n = a.mul(-0.7071).sub(UP.mul(0.7071))
+        out.push(bone(stern.add(a.mul(0.02)), sh, front))
+        out.push(bone(sh, el, front))
+        out.push(bone(el, wr, front))
+        out.push(bone(wr, wr.add(d), palm_n))
+    }
+    for f in [1.0f32, -1.0f32] {
+        let a = right.mul(f)
+        let hip = hips.add(a.mul(b.hip)).sub(UP.mul(0.02))
+        let an = v(-0.02, b.ankle, f * (b.hip + 0.012))
+        let kn = joint(hip, an, b.thigh, b.shin, front)
+        let toe = v(an.x + b.ball, 0.022, an.z)
+        out.push(bone(hip, kn, front))
+        out.push(bone(kn, an, front))
+        out.push(bone(an, toe, UP))
+        out.push(bone(toe, toe.add(front), UP))
+    }
+    out
+}
+
+/// Up to four bones per vertex, flat `[verts * 4]`, weights summing to one.
+priv struct Skin { joint: Vec<u8>, weight: Vec<f32> }
+
+/// One mesh at both ends of the exposure, ready for `dynamic_shutter_instance`.
+priv struct Posed { open: Vec<bloodshot.PatchVertex>, close: Vec<bloodshot.PatchVertex>, t_open: u64 }
+impl bloodshot.PatchSource for Posed {
+    fn sample_vertex(source: Posed, index: u64, t_ns: u64) -> bloodshot.PatchVertex {
+        if t_ns == source.t_open { source.open[index] } else { source.close[index] }
+    }
+}
+
+@derive(Copy)
+priv struct Dual { r: Quat, d: Quat }
+priv fn qmul(a: Quat, b: Quat) -> Quat {
+    Quat { v: b.v.mul(a.w).add(a.v.mul(b.w)).add(a.v.cross(b.v)), w: a.w * b.w - a.v.dot(b.v) }
+}
+priv fn qturn(q: Quat, p: bloodshot.V3) -> bloodshot.V3 {
+    let t = q.v.cross(p).mul(2.0)
+    p.add(t.mul(q.w)).add(q.v.cross(t))
+}
+/// Bind-to-pose motion of each bone.
+priv fn motions(bind: [bloodshot.Transform3D], pose: [bloodshot.Transform3D]) -> Vec<Dual> {
+    let out: Vec<Dual> = []
+    for j in 0..bind.len {
+        let a = quat_of(bind[j].x, bind[j].y, bind[j].z)
+        let b = quat_of(pose[j].x, pose[j].y, pose[j].z)
+        let r = qmul(b, Quat { v: a.v.mul(-1.0), w: a.w })
+        let t = pose[j].origin.sub(qturn(r, bind[j].origin))
+        let h = qmul(Quat { v: t.mul(0.5), w: 0.0 }, r)
+        out.push(Dual { r, d: h })
+    }
+    out
+}
+priv fn skinned(mesh: bloodshot.Mesh3D, skin: Skin, m: [Dual]) -> Vec<bloodshot.PatchVertex> {
+    let out: Vec<bloodshot.PatchVertex> = []
+    out.reserve(mesh.positions.len())
+    for i in 0..mesh.positions.len() {
+        let lead = m[skin.joint[i * 4].to_u64()].r
+        let rv = v(0.0, 0.0, 0.0)
+        let rw: f32 = 0.0
+        let dv = v(0.0, 0.0, 0.0)
+        let dw: f32 = 0.0
+        for k in 0..4 {
+            let g = skin.weight[i * 4 + k]
+            if g <= 0.0 { continue }
+            let q = m[skin.joint[i * 4 + k].to_u64()]
+            let s = if lead.v.dot(q.r.v) + lead.w * q.r.w < 0.0 { -g } else { g }
+            rv = rv.add(q.r.v.mul(s))
+            rw += q.r.w * s
+            dv = dv.add(q.d.v.mul(s))
+            dw += q.d.w * s
+        }
+        let l = 1.0 / std.f32.sqrt(rv.dot(rv) + rw * rw)
+        let r = Quat { v: rv.mul(l), w: rw * l }
+        let d = Quat { v: dv.mul(l), w: dw * l }
+        let t = d.v.mul(r.w).sub(r.v.mul(d.w)).add(r.v.cross(d.v)).mul(2.0)
+        out.push(bloodshot.PatchVertex { point: qturn(r, mesh.positions[i]).add(t), normal: qturn(r, mesh.normals[i]) })
+    }
+    out
+}
+
+/// Weights from distance to the bone segments: smooth over `soft` metres around each joint.
+priv fn weigh(mesh: bloodshot.Mesh3D, bind: [bloodshot.Transform3D], length: [f32], allowed: [u64], soft: f32) -> Skin {
+    let joint: Vec<u8> = []
+    let weight: Vec<f32> = []
+    for p in mesh.positions {
+        let best: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let who: [u64; 4] = [allowed[0], allowed[0], allowed[0], allowed[0]]
+        let near: f32 = 100.0
+        for j in allowed { near = std.f32.min(near, span(p, bind[j], length[j])) }
+        for j in allowed {
+            let d = span(p, bind[j], length[j]) - near
+            let g = std.f32.exp(-(d * d) / (soft * soft))
+            let at: u64 = 4
+            for k in 0..4 { if at == 4 && g > best[k] { at = k } }
+            if at < 4 {
+                let k: u64 = 3
+                while k > at { best[k] = best[k - 1]; who[k] = who[k - 1]; k -= 1 }
+                best[at] = g
+                who[at] = j
+            }
+        }
+        let sum = best[0] + best[1] + best[2] + best[3]
+        for k in 0..4 { joint.push(who[k].to_u8()); weight.push(best[k] / sum) }
+    }
+    Skin { joint: move joint, weight: move weight }
+}
+priv fn span(p: bloodshot.V3, b: bloodshot.Transform3D, l: f32) -> f32 {
+    let d = p.sub(b.origin)
+    let u = std.f32.clamp(d.dot(b.y), 0.0, l)
+    d.sub(b.y.mul(u)).length()
+}
+/// Bone lengths in bone order.
+priv fn lengths(b: Build) -> Vec<f32> {
+    [
+        b.waist, b.rib, b.top, b.neck, 0.18, b.shoulder - 0.02, b.arm, b.fore, 0.17, b.shoulder - 0.02, b.arm, b.fore, 0.17
+        b.thigh, b.shin, b.ball, 0.07, b.thigh, b.shin, b.ball, 0.07
+    ]
+}

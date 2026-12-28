@@ -1,0 +1,850 @@
+/// The TT Saint Jory hall as a reusable set: glulam arches, green boards, clerestory windows, sodium lamps,
+/// vinyl floor, match table and club barriers. Metres, table top at y = 0, floor at y = -0.76, net at x = 0.
+namespace bloodshot.salle_stj
+
+/// Half length of the hall along X. Seven bays; the six arches stand at `arch_x(0..6)`, the gables close both ends.
+pub const HALF: f32 = 22.575 // End walls.
+pub const BAY: f32 = 6.45
+priv const ARCHES: u64 = 6
+priv const SIDE: f32 = 12.85 // Side walls.
+priv const SILL: f32 = 4.65 // Heights below are above the floor.
+priv const HEAD: f32 = 6.60
+priv const EAVE: f32 = 7.48
+priv const GREEN: f32 = 2.50 // Top of the green boards on the gables.
+priv const WINDOWS: f32 = 16.125 // The windows stop at the last arches.
+priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
+priv const PANEL_W: f32 = 2.33
+priv const PANEL_H: f32 = 0.70
+
+/// A point given by its height above the floor.
+priv fn at(x: f32, high: f32, z: f32) -> bloodshot.V3 { v(x, FLOOR + high, z) }
+
+/// Every mesh and picture of the hall. Build it once, then place it in each frame.
+pub struct Hall {
+    priv card: bloodshot.MeshId
+    priv floor: bloodshot.MeshId
+    priv marks: Vec<bloodshot.MeshId>
+    priv timber: bloodshot.MeshId
+    priv pale: bloodshot.MeshId
+    priv green: bloodshot.MeshId
+    priv roof: bloodshot.MeshId
+    priv frames: bloodshot.MeshId
+    priv sheets: bloodshot.MeshId
+    priv lamps: bloodshot.MeshId
+    priv white: bloodshot.MeshId
+    priv red: bloodshot.MeshId
+    priv steel: bloodshot.MeshId
+    priv desk: bloodshot.MeshId
+    priv dark: bloodshot.MeshId
+    priv glazing: bloodshot.MeshId
+    priv notes: bloodshot.MeshId
+    priv club: ClubKit
+    priv cloth: bloodshot.MeshId
+    priv poles: bloodshot.MeshId
+    priv score: bloodshot.MeshId
+    priv board: bloodshot.MeshId
+    priv table: TableKit
+    priv arena: ShowKit
+    priv glulam: Skin
+    priv boards: Skin
+    priv painted: Skin
+    priv vinyl: bloodshot.Map3D
+    priv sheen: bloodshot.Map3D
+    priv prints: Vec<bloodshot.Map3D>
+    priv digits: bloodshot.Map3D
+}
+
+// The arch: a leaning leg, a sharp knee and a long shallow rafter. x is the distance from the hall axis, y the height.
+priv fn bezier(a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3, d: bloodshot.V3, t: f32) -> bloodshot.V3 {
+    let s = 1.0 - t
+    a.mul(s * s * s).add(b.mul(3.0 * s * s * t)).add(c.mul(3.0 * s * t * t)).add(d.mul(t * t * t))
+}
+/// Position of arch `i`, 0 at the -X end.
+priv fn arch_x(i: u64) -> f32 { -HALF + BAY * (i + 1).to_f32() }
+/// Lower and upper face of the rafter at distance `d` from the axis.
+priv fn under(d: f32) -> f32 { 9.05 - d * d / (47.0 + 0.0118 * d * d * d) }
+priv fn over(d: f32) -> f32 { 9.86 - d * d / (47.0 + 0.235 * d * d) }
+/// The leg: distance of the inner and outer edges from the axis, by height.
+priv fn leg_in(y: f32) -> f32 { 12.05 - 0.150 * y - 0.0115 * y * y }
+priv fn leg_out(y: f32) -> f32 { 12.86 - 0.075 * y - 0.0160 * y * y }
+priv const KNEE_IN: f32 = 10.33
+priv const KNEE_OUT: f32 = 11.36
+
+/// One laminated stave between two cross sections: both faces, the inner and the outer edge.
+priv fn stave(mut m: bloodshot.Mesh3D, x: f32, half: f32, s: f32, in0: bloodshot.V3, in1: bloodshot.V3, ex0: bloodshot.V3, ex1: bloodshot.V3, run: f32) -> f32 {
+    let p0 = in0.add(ex0).mul(0.5)
+    let p1 = in1.add(ex1).mul(0.5)
+    let next = run + p1.sub(p0).length() / TILE_M
+    let w0 = 0.5 * ex0.sub(in0).length() / TILE_M
+    let w1 = 0.5 * ex1.sub(in1).length() / TILE_M
+    for side in [-1.0f32, 1.0] {
+        let q = x + side * half
+        let n = v(side, 0.0, 0.0)
+        let c = [at(q, in0.y, s * in0.x), at(q, in1.y, s * in1.x), at(q, ex1.y, s * ex1.x), at(q, ex0.y, s * ex0.x)]
+        let k = [uv(run, 0.5 - w0), uv(next, 0.5 - w1), uv(next, 0.5 + w1), uv(run, 0.5 + w0)]
+        if side * s > 0.0 { m.push_quad_uv([c[3], c[2], c[1], c[0]], [k[3], k[2], k[1], k[0]], n) } else { m.push_quad_uv(c, k, n) }
+    }
+    for e in [-1.0f32, 1.0] {
+        let a = if e < 0.0 { in0 } else { ex0 }
+        let b = if e < 0.0 { in1 } else { ex1 }
+        let dir = b.sub(a).unit()
+        let n = v(0.0, -dir.x * e, s * dir.y * e)
+        let c = [at(x - half, a.y, s * a.x), at(x - half, b.y, s * b.x), at(x + half, b.y, s * b.x), at(x + half, a.y, s * a.x)]
+        let k = [uv(run, 0.0), uv(next, 0.0), uv(next, half / TILE_M * 2.0), uv(run, half / TILE_M * 2.0)]
+        if s * e > 0.0 { m.push_quad_uv([c[3], c[2], c[1], c[0]], [k[3], k[2], k[1], k[0]], n) } else { m.push_quad_uv(c, k, n) }
+    }
+    next
+}
+/// Six arches, and the half rafters that close the roof on the gables.
+priv fn arches(mut bolts: bloodshot.Mesh3D) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let half: f32 = 0.105
+    for i in 0..ARCHES {
+        let x = arch_x(i)
+        for s in [-1.0f32, 1.0] {
+            let run: f32 = 0.13 * i.to_f32() + 0.4 * s
+            let n: u64 = 14
+            for j in 0..n {
+                let q0 = j.to_f32() / n.to_f32()
+                let q1 = (j + 1).to_f32() / n.to_f32()
+                // The top of the leg is cut along the rafter.
+                let yi0 = 7.30 * q0
+                let yi1 = 7.30 * q1
+                let yo0 = 7.72 * q0
+                let yo1 = 7.72 * q1
+                run = stave(mut m, x, half, s, v(leg_in(yi0), yi0, 0.0), v(leg_in(yi1), yi1, 0.0), v(leg_out(yo0), yo0, 0.0), v(leg_out(yo1), yo1, 0.0), run)
+            }
+            run = stave(mut m, x, half, s, v(KNEE_OUT, 7.72, 0.0), v(KNEE_IN, 7.30, 0.0), v(KNEE_OUT, over(KNEE_OUT), 0.0), v(KNEE_IN, over(KNEE_IN), 0.0), run)
+            let k: u64 = 30
+            for j in 0..k {
+                let d0 = KNEE_IN * (1.0 - j.to_f32() / k.to_f32())
+                let d1 = KNEE_IN * (1.0 - (j + 1).to_f32() / k.to_f32())
+                run = stave(mut m, x, half, s, v(d0, under(d0), 0.0), v(d1, under(d1), 0.0), v(d0, over(d0), 0.0), v(d1, over(d1), 0.0), run)
+            }
+            // Two rings of bolts through the knee, on both faces.
+            for face in [-1.0f32, 1.0] {
+                for ring in 0..2 {
+                    let count: u64 = if ring == 0 { 12 } else { 7 }
+                    let r: f32 = if ring == 0 { 0.36 } else { 0.21 }
+                    for b in 0..count {
+                        let a = 2.0 * std.f32.PI * b.to_f32() / count.to_f32() + 0.2
+                        let c = at(x + face * half, 7.66 + r * std.f32.sin(a), s * (10.86 + r * std.f32.cos(a)))
+                        rod(mut bolts, c, c.add(v(face * 0.012, 0.0, 0.0)), 0.021)
+                    }
+                }
+                // The shoe at the foot and a small bracket halfway up.
+                beam(mut bolts, at(x + face * (half + 0.012), 4.52, s * leg_in(4.52)), at(x + face * (half + 0.012), 4.52, s * (leg_in(4.52) + 0.26)), UP, 0.012, 0.07)
+            }
+        }
+    }
+    m
+}
+
+/// A point on the lower face of the rafters and the direction pointing away from the wood.
+@derive(Copy)
+pub struct Hang { pub point: bloodshot.V3, pub down: bloodshot.V3 }
+/// Where to hang something on the arch at `x`, `q` from 0 at the knee to 1 at the ridge, side -1 or 1.
+pub fn rafter(x: f32, q: f32, side: f32) -> Hang {
+    let d = KNEE_IN * (1.0 - std.f32.clamp(q, 0.0, 1.0))
+    let slope = (under(d + 0.05) - under(d - 0.05)) / 0.1
+    let n = v(0.0, -1.0, side * slope).unit()
+    Hang { point: at(x, under(d), side * d), down: n }
+}
+
+/// Underside of the roof sheets: `q` from 0 at the eave to 1 at the ridge.
+priv fn roof_line(q: f32) -> bloodshot.V3 {
+    let d = (SIDE + 0.1) * (1.0 - q)
+    v(d, over(d) + 0.06, 0.0)
+}
+/// Purlins between the arches, deep and thin by turns, a slim rafter in the middle of each bay, and the knee struts.
+priv fn purlins(mut m: bloodshot.Mesh3D) {
+    for s in [-1.0f32, 1.0] {
+        for i in 0..10 {
+            let d = [0.0f32, 1.33, 2.66, 3.97, 5.28, 6.62, 8.0, 9.5, 10.9, 12.2][i]
+            if i == 0 && s > 0.0 { continue }
+            let deep = i % 2 == 0
+            let slope = (over(d + 0.05) - over(d - 0.05)) / 0.1
+            let n = v(0.0, 1.0, -s * slope).unit()
+            let high: f32 = if deep { 0.40 } else { 0.20 }
+            let c = at(0.0, over(d) + 0.05, s * d).sub(n.mul(0.5 * high))
+            for bay in 0..7 {
+                let x = -HALF + BAY * bay.to_f32()
+                beam(mut m, c.add(v(x, 0.0, 0.0)), c.add(v(x + BAY, 0.0, 0.0)), n, if deep { 0.115 } else { 0.075 }, high)
+            }
+        }
+        for bay in 0..7 {
+            let x = -HALF + BAY * (bay.to_f32() + 0.5)
+            for j in 0..10 {
+                let d0 = 12.75 * j.to_f32() / 10.0
+                let d1 = 12.75 * (j + 1).to_f32() / 10.0
+                beam(mut m, at(x, over(d0) - 0.17, s * d0), at(x, over(d1) - 0.17, s * d1), UP, 0.09, 0.16)
+            }
+        }
+        for i in 0..ARCHES {
+            let x = arch_x(i)
+            // From the wall post to the knee, and the two kickers up to the purlin.
+            beam(mut m, at(x, 7.42, s * (SIDE - 0.1)), at(x, 7.92, s * 11.2), UP, 0.12, 0.20)
+            for e in [-1.0f32, 1.0] { beam(mut m, at(x + e * 0.12, 7.45, s * 10.75), at(x + e * 0.85, 7.98, s * 10.85), UP, 0.09, 0.12) }
+        }
+        // Top plates of the wall.
+        for h in [6.78f32, 7.02, 7.26] { beam(mut m, at(-HALF, h, s * (SIDE - 0.06)), at(HALF, h, s * (SIDE - 0.06)), UP, 0.14, 0.22) }
+        beam(mut m, at(-HALF, 7.62, s * (SIDE - 0.02)), at(HALF, 7.62, s * (SIDE - 0.02)), UP, 0.08, 0.42)
+    }
+}
+priv fn roof() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let along: u64 = 900
+    let rows: u64 = 16
+    for s in [-1.0f32, 1.0] {
+        for i in 0..along {
+            let x0 = -HALF - 0.2 + (2.0 * HALF + 0.4) * i.to_f32() / along.to_f32()
+            let x1 = -HALF - 0.2 + (2.0 * HALF + 0.4) * (i + 1).to_f32() / along.to_f32()
+            // Trapezoid ribs, six steps each.
+            let y0 = if (i % 6) < 3 { 0.0 } else { 0.045 }
+            let y1 = if ((i + 1) % 6) < 3 { 0.0 } else { 0.045 }
+            for j in 0..rows {
+                let a = roof_line(j.to_f32() / rows.to_f32())
+                let b = roof_line((j + 1).to_f32() / rows.to_f32())
+                let c = [at(x0, a.y + y0, s * a.x), at(x1, a.y + y1, s * a.x), at(x1, b.y + y1, s * b.x), at(x0, b.y + y0, s * b.x)]
+                if s > 0.0 { m.push_quad([c[3], c[2], c[1], c[0]], uv(0.0, 0.0), uv(1.0, 1.0)) } else { m.push_quad(c, uv(0.0, 0.0), uv(1.0, 1.0)) }
+            }
+        }
+    }
+    m
+}
+
+/// A rectangle of boards. `right` and `UP` span the wall and `turn` tilts the boards.
+priv fn boarded(mut m: bloodshot.Mesh3D, low: bloodshot.V3, right: bloodshot.V3, wide: f32, high: f32, turn: f32) {
+    let c = [low, low.add(right.mul(wide)), low.add(right.mul(wide)).add(UP.mul(high)), low.add(UP.mul(high))]
+    let cs = std.f32.cos(turn)
+    let sn = std.f32.sin(turn)
+    let k = [uv(0.0, 0.0), uv(0.0, 0.0), uv(0.0, 0.0), uv(0.0, 0.0)]
+    for i in 0..4 {
+        let a = c[i].dot(right)
+        let b = c[i].y - FLOOR
+        k[i] = uv((a * cs + b * sn) / TILE_M, (b * cs - a * sn) / TILE_M)
+    }
+    m.push_quad_uv(c, k, right.cross(UP))
+}
+
+
+/// A stretch of side wall between two X.
+priv fn side_wall(mut m: bloodshot.Mesh3D, s: f32, x0: f32, x1: f32, y0: f32, y1: f32, turn: f32) {
+    boarded(mut m, at(if s > 0.0 { x1 } else { x0 }, y0, s * SIDE), v(-s, 0.0, 0.0), x1 - x0, y1 - y0, turn)
+}
+priv const DOOR0: f32 = 3.95 // The glazed entrance, on the +Z side.
+priv const DOOR1: f32 = 9.42
+/// Walls: green boards low, pale diagonal boards above on the gables, posts and rails in front.
+priv fn walls(mut green: bloodshot.Mesh3D, mut pale: bloodshot.Mesh3D, mut timber: bloodshot.Mesh3D) {
+    let posts = [-SIDE, -9.10, -4.62, -0.14, 4.40, 8.90, SIDE]
+    for s in [-1.0f32, 1.0] {
+        // Gables. `right` runs to the right of somebody looking at the wall from inside.
+        let right = v(0.0, 0.0, s)
+        let x = s * HALF
+        boarded(mut green, at(x, 0.0, -s * SIDE), right, 2.0 * SIDE, GREEN, 0.0)
+        let rows = [GREEN, 4.55, 7.20, 10.2]
+        for i in 0..6 {
+            let z0 = s * posts[i]
+            for r in 0..3 {
+                // A checkerboard of slants.
+                let turn: f32 = if (i + r) % 2 == 0 { 0.785 } else { -0.785 }
+                boarded(mut pale, at(x, rows[r], z0), right, posts[i + 1] - posts[i], rows[r + 1] - rows[r], turn)
+            }
+            if i > 0 { beam(mut timber, at(x - 0.11 * s, 0.0, z0), at(x - 0.11 * s, over(std.f32.abs(z0)), z0), v(1.0, 0.0, 0.0), 0.16, 0.22) }
+        }
+        for h in [GREEN, 4.55, 7.20] { beam(mut timber, at(x - 0.06 * s, h, -SIDE), at(x - 0.06 * s, h, SIDE), v(1.0, 0.0, 0.0), 0.10, 0.12) }
+        // Wind braces.
+        let a = s * -4.45
+        let b = s * -0.25
+        for p in [v(0.10, 2.40, 0.0), v(4.42, 2.62, 0.0), v(4.75, 7.05, 0.0), v(8.90, 7.35, 0.0)] {
+            beam(mut timber, at(x - 0.13 * s, p.x, a), at(x - 0.13 * s, p.y, b), v(1.0, 0.0, 0.0), 0.13, 0.12)
+        }
+        // Corner posts.
+        for e in [-1.0f32, 1.0] { beam(mut timber, at(x - 0.1 * s, 0.0, e * (SIDE - 0.1)), at(x - 0.1 * s, EAVE, e * (SIDE - 0.1)), v(1.0, 0.0, 0.0), 0.2, 0.2) }
+
+        // Side walls: plinth, green boards, window band. The two end bays have pale boards and no window.
+        let zz = s * SIDE
+        if s < 0.0 { side_wall(mut green, s, -WINDOWS, WINDOWS, 0.0, SILL, 0.0) } else {
+            side_wall(mut green, s, -WINDOWS, DOOR0, 0.0, SILL, 0.0)
+            side_wall(mut green, s, DOOR1, WINDOWS, 0.0, SILL, 0.0)
+            side_wall(mut green, s, DOOR0, DOOR1, 3.62, SILL, 0.0)
+        }
+        for e in [-1.0f32, 1.0] {
+            let x0 = if e < 0.0 { -HALF } else { WINDOWS }
+            let x1 = if e < 0.0 { -WINDOWS } else { HALF }
+            side_wall(mut green, s, x0, x1, 0.0, GREEN, 0.0)
+            side_wall(mut pale, s, x0, x1, GREEN, 4.55, 0.785 * e * s)
+            side_wall(mut pale, s, x0, x1, 4.55, 7.55, -0.785 * e * s)
+            for h in [GREEN, 4.55] { beam(mut timber, at(x0, h, zz - 0.06 * s), at(x1, h, zz - 0.06 * s), UP, 0.12, 0.10) }
+        }
+        // The pale plinth, interrupted by the entrance.
+        let ends = if s < 0.0 { [v(-HALF, WINDOWS, 0.0), v(0.0, 0.0, 0.0)] } else { [v(-HALF, 2.9, 0.0), v(0.0, 0.0, 0.0)] }
+        for q in ends {
+            if q.y <= q.x { continue }
+            let zf = s * 12.32
+            boarded(mut pale, at(if s > 0.0 { q.y } else { q.x }, 0.0, zf), v(-s, 0.0, 0.0), q.y - q.x, 0.56, 0.0)
+            beam(mut pale, at(q.x, 0.575, s * 12.58), at(q.y, 0.575, s * 12.58), UP, 0.54, 0.03)
+        }
+        for h in [SILL, HEAD] { beam(mut timber, at(-WINDOWS, h, zz - 0.07 * s), at(WINDOWS, h, zz - 0.07 * s), UP, 0.16, 0.11) }
+        beam(mut timber, at(-WINDOWS, 3.62, zz - 0.06 * s), at(WINDOWS, 3.62, zz - 0.06 * s), UP, 0.12, 0.09)
+        for i in 0..ARCHES { beam(mut timber, at(arch_x(i), 0.0, zz - 0.12 * s), at(arch_x(i), 7.5, zz - 0.12 * s), v(0.0, 0.0, 1.0), 0.16, 0.22) }
+        for i in 0..5 {
+            let mx = -WINDOWS + BAY * (i.to_f32() + 0.5)
+            beam(mut timber, at(mx, SILL, zz - 0.05 * s), at(mx, HEAD, zz - 0.05 * s), v(0.0, 0.0, 1.0), 0.09, 0.09)
+        }
+    }
+    // Timber around the entrance.
+    let zd = SIDE - 0.05
+    for h in [2.42f32, 2.96] { beam(mut timber, at(DOOR0, h, zd), at(DOOR1, h, zd), UP, 0.10, if h < 2.5 { 0.14 } else { 0.06 }) }
+    for x in [DOOR0, 6.55, DOOR1] { beam(mut timber, at(x, if x == 6.55 { 2.42 } else { 0.0 }, zd), at(x, 3.6, zd), v(0.0, 0.0, 1.0), 0.10, 0.10) }
+}
+priv fn window_frames() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let out = v(0.0, 0.0, 1.0)
+    for s in [-1.0f32, 1.0] { beam(mut m, at(-WINDOWS, 5.62, s * (SIDE - 0.03)), at(WINDOWS, 5.62, s * (SIDE - 0.03)), out, 0.05, 0.05) }
+    // Door leaves, white metal.
+    let zd = SIDE - 0.05
+    for x in [4.05f32, 5.35, 6.50, 7.42, 9.32] { beam(mut m, at(x, 0.0, zd), at(x, 2.38, zd), out, 0.09, 0.07) }
+    for h in [0.05f32, 1.02, 2.34] { beam(mut m, at(DOOR0, h, zd), at(DOOR1, h, zd), out, 0.07, 0.05) }
+    m
+}
+/// The milky cellular sheets of the clerestory: thin vertical cells that dim the sky a little.
+priv fn sheets() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let n = bloodshot.Noise { seed: 77u32 }
+    for s in [-1.0f32, 1.0] {
+        for i in 0..322 {
+            let x = -WINDOWS + 0.1 * (i.to_f32() + 0.5)
+            let w = 0.003 + 0.008 * n.hash1(i.to_u32())
+            m.push_box(v(x - w, FLOOR + SILL, s * (SIDE + 0.004) - 0.001), v(x + w, FLOOR + HEAD, s * (SIDE + 0.004) + 0.001), 1.0)
+        }
+    }
+    m
+}
+
+priv fn arc(mut m: bloodshot.Mesh3D, c: bloodshot.V3, r: f32, from: f32, to: f32, width: f32, dash: f32) {
+    let n = std.f32.ceil(std.f32.abs(to - from) * r / (if dash > 0.0 { dash } else { 0.12 })).to_u64()
+    for i in 0..n {
+        if dash > 0.0 && i % 2 == 1 { continue }
+        let cut: u64 = if dash > 0.0 { 4 } else { 1 }
+        for j in 0..cut {
+            let k0 = from + (to - from) * (i * cut + j).to_f32() / (n * cut).to_f32()
+            let k1 = from + (to - from) * (i * cut + j + 1).to_f32() / (n * cut).to_f32()
+            let a0 = v(std.f32.cos(k0), 0.0, std.f32.sin(k0))
+            let a1 = v(std.f32.cos(k1), 0.0, std.f32.sin(k1))
+            let lo = r - 0.5 * width
+            let hi = r + 0.5 * width
+            m.push_quad([c.add(a0.mul(lo)), c.add(a1.mul(lo)), c.add(a1.mul(hi)), c.add(a0.mul(hi))], uv(0.0, 0.0), uv(0.1, 0.1))
+        }
+    }
+}
+priv fn frame_on(mut m: bloodshot.Mesh3D, y: f32, cx: f32, cz: f32, hx: f32, hz: f32, w: f32) {
+    for s in [-1.0f32, 1.0] {
+        flat(mut m, v(cx - hx, y, cz + s * hz), v(cx + hx, y, cz + s * hz), w)
+        flat(mut m, v(cx + s * hx, y, cz - hz), v(cx + s * hx, y, cz + hz), w)
+    }
+}
+/// Court markings, one mesh a colour, on the official sizes: white tennis, yellow handball, red basketball,
+/// black badminton, blue volleyball.
+priv fn marks(mut g: bloodshot.Geometry3D) -> Vec<bloodshot.MeshId> {
+    let white = bloodshot.Mesh3D {}
+    let yellow = bloodshot.Mesh3D {}
+    let red = bloodshot.Mesh3D {}
+    let black = bloodshot.Mesh3D {}
+    let blue = bloodshot.Mesh3D {}
+    let step: f32 = 0.0004
+    let y = FLOOR + 0.0006
+    let yw = y + 4.0 * step
+    let yy = y + 3.0 * step
+    let yr = y + 2.0 * step
+    let yb = y + step
+    let pi = std.f32.PI
+    frame_on(mut white, yw, 0.0, 0.0, 11.885, 5.485, 0.05)
+    for s in [-1.0f32, 1.0] {
+        flat(mut white, v(-11.885, yw, s * 4.115), v(11.885, yw, s * 4.115), 0.05)
+        flat(mut white, v(s * 6.4, yw, -4.115), v(s * 6.4, yw, 4.115), 0.05)
+    }
+    flat(mut white, v(-6.4, yw, 0.0), v(6.4, yw, 0.0), 0.05)
+
+    frame_on(mut yellow, yy, 0.0, 0.0, 20.0, 10.0, 0.05)
+    flat(mut yellow, v(0.0, yy, -10.0), v(0.0, yy, 10.0), 0.05)
+    frame_on(mut blue, y, 0.0, 0.0, 9.0, 4.5, 0.05)
+    flat(mut blue, v(0.0, y, -4.5), v(0.0, y, 4.5), 0.05)
+    frame_on(mut red, yr, 0.0, 0.0, 14.0, 7.5, 0.05)
+    arc(mut red, v(0.0, yr, 0.0), 1.8, 0.0, 2.0 * pi, 0.05, 0.0)
+    // One badminton court across the middle, four along the sides.
+    frame_on(mut black, yb, 0.0, 0.0, 3.05, 6.7, 0.04)
+    for s in [-1.0f32, 1.0] {
+        flat(mut black, v(s * 2.59, yb, -6.7), v(s * 2.59, yb, 6.7), 0.04)
+        flat(mut black, v(-3.05, yb, s * 5.94), v(3.05, yb, s * 5.94), 0.04)
+        flat(mut black, v(-3.05, yb, s * 1.98), v(3.05, yb, s * 1.98), 0.04)
+        flat(mut black, v(0.0, yb, s * 1.98), v(0.0, yb, s * 6.7), 0.04)
+        for e in [-1.0f32, 1.0] {
+            let cx = s * 11.9
+            let cz = e * 6.95
+            frame_on(mut black, yb, cx, cz, 6.7, 3.05, 0.04)
+            for q in [-1.0f32, 1.0] {
+                flat(mut black, v(cx - 6.7, yb, cz + q * 2.59), v(cx + 6.7, yb, cz + q * 2.59), 0.04)
+                flat(mut black, v(cx + q * 5.94, yb, cz - 3.05), v(cx + q * 5.94, yb, cz + 3.05), 0.04)
+                flat(mut black, v(cx + q * 1.98, yb, cz - 3.05), v(cx + q * 1.98, yb, cz + 3.05), 0.04)
+                flat(mut black, v(cx + q * 1.98, yb, cz), v(cx + q * 6.7, yb, cz), 0.04)
+            }
+        }
+        flat(mut blue, v(s * 3.0, y, -4.5), v(s * 3.0, y, 4.5), 0.05)
+        // Handball areas: quarter circles around the posts, a straight run between them.
+        for r in [6.0f32, 9.0] {
+            let dash: f32 = if r > 8.0 { 0.17 } else { 0.0 }
+            for e in [-1.0f32, 1.0] {
+                let from = if s > 0.0 { pi } else { 0.0 }
+                let end = if (s > 0.0) == (e > 0.0) { from - 0.5 * pi } else { from + 0.5 * pi }
+                // Nine metre arcs leave the court at the side lines.
+                let far = if r > 8.0 { from + (end - from) * 0.78 } else { end }
+                arc(mut yellow, v(s * 20.0, yy, e * 1.5), r, from, far, 0.05, dash)
+            }
+            if dash > 0.0 {
+                for j in 0..9 { flat(mut yellow, v(s * (20.0 - r), yy, -1.5 + 0.34 * j.to_f32()), v(s * (20.0 - r), yy, -1.33 + 0.34 * j.to_f32()), 0.05) }
+            } else { flat(mut yellow, v(s * (20.0 - r), yy, -1.5), v(s * (20.0 - r), yy, 1.5), 0.05) }
+        }
+        flat(mut yellow, v(s * 13.0, yy, -0.5), v(s * 13.0, yy, 0.5), 0.05)
+        // Basketball ends.
+        let hoop = s * 12.425
+        let mid = if s > 0.0 { pi } else { 0.0 }
+        frame_on(mut red, yr, s * 11.1, 0.0, 2.9, 2.45, 0.05)
+        arc(mut red, v(s * 8.2, yr, 0.0), 1.8, mid - 0.5 * pi, mid + 0.5 * pi, 0.05, 0.0)
+        arc(mut red, v(hoop, yr, 0.0), 6.75, mid - 0.43 * pi, mid + 0.43 * pi, 0.05, 0.0)
+        arc(mut red, v(hoop, yr, 0.0), 6.25, mid - 0.5 * pi, mid + 0.5 * pi, 0.05, 0.16)
+        arc(mut red, v(hoop, yr, 0.0), 1.25, mid - 0.5 * pi, mid + 0.5 * pi, 0.05, 0.0)
+        for e in [-1.0f32, 1.0] {
+            flat(mut red, v(hoop + s * 1.58, yr, e * 6.6), v(hoop - s * 1.42, yr, e * 6.6), 0.05)
+            flat(mut red, v(s * 11.35, yr, e * 2.5), v(s * 10.95, yr, e * 2.5), 0.16)
+        }
+    }
+    [g.add(move white), g.add(move yellow), g.add(move red), g.add(move black), g.add(move blue)]
+}
+
+/// One barrier cloth, hung from its top tube: folds grow towards the free lower edge. Readable from both sides.
+priv fn cloth_at(u: f32, w: f32, face: f32) -> bloodshot.V3 {
+    let free = 1.0 - w
+    let pull = std.f32.sin(std.f32.PI * u)
+    let fold = 0.030 * std.f32.sin(u * 15.0 + 1.7 * w) + 0.013 * std.f32.sin(u * 34.0 - 2.3 * w + 0.8) + 0.016 * std.f32.sin(u * 7.0 + 9.0 * w)
+    v((u - 0.5) * PANEL_W, 0.035 + (PANEL_H - 0.03) * w - 0.012 * pull * w, fold * (0.25 + 0.75 * free) * (0.3 + 0.7 * pull) + 0.0012 * face)
+}
+priv fn cloth() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let nx: u64 = 96
+    let ny: u64 = 16
+    for face in [1.0f32, -1.0] {
+        let base = m.positions.len()
+        for j in 0..(ny + 1) {
+            for i in 0..(nx + 1) {
+                let u = i.to_f32() / nx.to_f32()
+                let w = j.to_f32() / ny.to_f32()
+                let dx = cloth_at(u + 0.002, w, face).sub(cloth_at(u - 0.002, w, face))
+                let dy = cloth_at(u, w + 0.01, face).sub(cloth_at(u, w - 0.01, face))
+                m.vertex(cloth_at(u, w, face), dx.cross(dy).unit().mul(face), if face > 0.0 { u } else { 1.0 - u }, w)
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                let a = base + j * (nx + 1) + i
+                let b = a + 1
+                let c = a + nx + 1
+                if face > 0.0 { m.triangle(a, b, c + 1); m.triangle(a, c + 1, c) } else { m.triangle(a, c + 1, b); m.triangle(a, c, c + 1) }
+            }
+        }
+    }
+    m
+}
+priv fn poles() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let h = 0.5 * PANEL_W
+    rod(mut m, v(-h, PANEL_H, 0.0), v(h, PANEL_H, 0.0), 0.008)
+    for s in [-1.0f32, 1.0] {
+        rod(mut m, v(s * h, 0.01, 0.0), v(s * h, PANEL_H, 0.0), 0.008)
+        rod(mut m, v(s * h, 0.012, -0.17), v(s * h, 0.012, 0.17), 0.009)
+    }
+    m
+}
+
+/// Barrier feet positions: x, z, yaw in quarter turns, picture.
+@derive(Copy)
+priv struct Fence { x: f32, z: f32, turn: f32, kind: u64 }
+priv fn fences() -> Vec<Fence> {
+    let out: Vec<Fence> = []
+    let row = [3u64, 0, 1, 3, 0, 2, 3]
+    let near = [2u64, 0, 3, 1, 3, 0, 2]
+    for i in 0..7 {
+        let x = -3.0 * PANEL_W + PANEL_W * i.to_f32()
+        out.push(Fence { x, z: -4.55, turn: 0.0, kind: row[i] })
+        out.push(Fence { x, z: 6.0, turn: 0.0, kind: near[i] })
+    }
+    let left = [3u64, 0, 1, 2]
+    let right = [0u64, 2, 3, 1]
+    for i in 0..4 {
+        let z = -3.35 + PANEL_W * i.to_f32()
+        out.push(Fence { x: -3.5 * PANEL_W, z, turn: 1.0, kind: left[i] })
+        out.push(Fence { x: 3.5 * PANEL_W, z, turn: 1.0, kind: right[i] })
+    }
+    // The next courts.
+    for i in 0..4 {
+        let z = -6.6 + PANEL_W * i.to_f32()
+        out.push(Fence { x: -13.7, z, turn: 1.0, kind: [3u64, 2, 0, 3][i] })
+        out.push(Fence { x: 13.7, z, turn: 1.0, kind: [2u64, 3, 3, 0][i] })
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Spare { x: f32, z: f32, turn: f32, shade: f32 }
+priv fn spares() -> Vec<Spare> {
+    [
+        Spare { x: -5.6, z: -7.3, turn: 0.03, shade: 1.0 }
+        Spare { x: -0.7, z: -7.5, turn: -0.02, shade: 1.25 }
+        Spare { x: 4.5, z: -7.2, turn: 0.02, shade: 0.9 }
+        Spare { x: -10.4, z: -2.6, turn: 0.04, shade: 1.1 }
+        Spare { x: -10.5, z: 2.3, turn: -0.03, shade: 0.9 }
+        Spare { x: -16.4, z: -4.2, turn: 0.02, shade: 1.2 }
+        Spare { x: -16.6, z: 1.6, turn: 0.0, shade: 1.0 }
+        Spare { x: 10.5, z: -2.4, turn: -0.02, shade: 1.1 }
+        Spare { x: 10.3, z: 2.6, turn: 0.03, shade: 1.0 }
+        Spare { x: 16.5, z: -1.2, turn: 0.0, shade: 0.9 }
+        Spare { x: -5.2, z: 8.0, turn: 0.0, shade: 1.0 }
+        Spare { x: 0.6, z: 8.1, turn: 0.02, shade: 1.15 }
+        Spare { x: 5.8, z: 8.0, turn: -0.02, shade: 1.0 }
+    ]
+}
+
+/// A basketball board with its square and ring. `m` puts the ring side on +Z and the bottom edge at y = 0.
+priv fn hoop(mut white: bloodshot.Mesh3D, mut red: bloodshot.Mesh3D, mut dark: bloodshot.Mesh3D, m: bloodshot.Transform3D, wide: f32, high: f32) {
+    let panel = bloodshot.Mesh3D {}
+    panel.push_beveled_aabb(v(-0.5 * wide, 0.0, -0.03), v(0.5 * wide, high, 0.0), 0.006, 1)
+    white.push_mesh(panel, m)
+    let ink = bloodshot.Mesh3D {}
+    let front = v(0.0, 0.0, 1.0)
+    for e in [-1.0f32, 1.0] {
+        beam(mut ink, v(e * 0.295, 0.15, 0.002), v(e * 0.295, 0.60, 0.002), front, 0.05, 0.004)
+        beam(mut ink, v(-0.32, 0.375 + e * 0.225, 0.002), v(0.32, 0.375 + e * 0.225, 0.002), front, 0.05, 0.004)
+        beam(mut ink, v(e * (0.5 * wide - 0.02), 0.0, 0.002), v(e * (0.5 * wide - 0.02), high, 0.002), front, 0.04, 0.004)
+        beam(mut ink, v(-0.5 * wide, 0.5 * high + e * (0.5 * high - 0.02), 0.002), v(0.5 * wide, 0.5 * high + e * (0.5 * high - 0.02), 0.002), front, 0.04, 0.004)
+    }
+    dark.push_mesh(ink, m)
+    let ring = bloodshot.Mesh3D {}
+    let c = v(0.0, 0.15, 0.375)
+    ring.push_mesh(bloodshot.Mesh3D.ring(0.225, 0.247, 0.02, 0.004, 32), bloodshot.Transform3D.at(c))
+    beam(mut ring, v(0.0, 0.14, 0.0), v(0.0, 0.14, 0.15), UP, 0.12, 0.02)
+    red.push_mesh(ring, m)
+    let cords = bloodshot.Mesh3D {}
+    for i in 0..12 {
+        let a = 2.0 * std.f32.PI * i.to_f32() / 12.0
+        for e in [-1.0f32, 1.0] {
+            let b = a + e * 0.55
+            rod(mut cords, c.add(v(0.225 * std.f32.cos(a), 0.0, 0.225 * std.f32.sin(a))), c.add(v(0.13 * std.f32.cos(b), -0.40, 0.13 * std.f32.sin(b))), 0.003)
+        }
+    }
+    white.push_mesh(cords, m)
+}
+/// What the photo of the hall shows standing or hanging around.
+priv struct Fixtures { white: bloodshot.Mesh3D, red: bloodshot.Mesh3D, steel: bloodshot.Mesh3D, dark: bloodshot.Mesh3D, desk: bloodshot.Mesh3D, notes: bloodshot.Mesh3D }
+priv fn furniture() -> Fixtures {
+    let white = bloodshot.Mesh3D {}
+    let red = bloodshot.Mesh3D {}
+    let steel = bloodshot.Mesh3D {}
+    let dark = bloodshot.Mesh3D {}
+    let desk = bloodshot.Mesh3D {}
+    let notes = bloodshot.Mesh3D {}
+    let out = v(1.0, 0.0, 0.0)
+    let quarter = 0.5 * std.f32.PI
+    for s in [-1.0f32, 1.0] {
+        let x = s * 20.0
+        // Handball goal, painted in 20 cm bands, with its grey back frame.
+        for i in 0..10 {
+            for z in [-1.54f32, 1.54] {
+                let a = at(x, 0.2 * i.to_f32(), z)
+                let b = at(x, 0.2 * (i + 1).to_f32(), z)
+                if i % 2 == 0 { beam(mut red, a, b, out, 0.08, 0.08) } else { beam(mut white, a, b, out, 0.08, 0.08) }
+            }
+        }
+        for i in 0..15 {
+            let a = at(x, 2.04, -1.58 + 3.16 * i.to_f32() / 15.0)
+            let b = at(x, 2.04, -1.58 + 3.16 * (i + 1).to_f32() / 15.0)
+            if i % 2 == 0 { beam(mut red, a, b, out, 0.08, 0.08) } else { beam(mut white, a, b, out, 0.08, 0.08) }
+        }
+        for z in [-1.54f32, 1.54] {
+            rod(mut steel, at(x + s * 0.05, 2.04, z), at(x + s * 0.95, 2.04, z), 0.02)
+            rod(mut steel, at(x + s * 0.95, 2.04, z), at(x + s * 0.95, 0.0, z), 0.02)
+        }
+        for i in 0..21 { rod(mut white, at(x + s * 0.6, 0.0, -1.5 + 0.15 * i.to_f32()), at(x + s * 0.2, 2.0, -1.5 + 0.15 * i.to_f32()), 0.003) }
+        for i in 0..14 { rod(mut white, at(x + s * (0.6 - 0.029 * i.to_f32()), 0.145 * i.to_f32(), -1.5), at(x + s * (0.6 - 0.029 * i.to_f32()), 0.145 * i.to_f32(), 1.5), 0.003) }
+        // White double door with its exit sign, extinguisher, vent and floodlight on the gable.
+        let w = s * HALF
+        for z in [1.62f32, 2.62] { white.push_beveled_aabb(v(std.f32.min(w, w - s * 0.06), FLOOR, z - 0.495), v(std.f32.max(w, w - s * 0.06), FLOOR + 2.2, z + 0.495), 0.008, 2) }
+        rod(mut dark, at(w - s * 0.10, 1.03, 2.2), at(w - s * 0.10, 1.03, 3.0), 0.018)
+        notes.push_beveled_aabb(v(std.f32.min(w - s * 0.09, w - s * 0.06), FLOOR + 1.35, -0.02 + 0.75), v(std.f32.max(w - s * 0.09, w - s * 0.06), FLOOR + 1.85, 1.08), 0.002, 1)
+        beam(mut red, at(w - s * 0.1, 2.36, 1.85), at(w - s * 0.1, 2.36, 2.35), out, 0.12, 0.06)
+        rod(mut red, at(w - s * 0.16, 0.55, 4.05), at(w - s * 0.16, 1.10, 4.05), 0.08)
+        rod(mut dark, at(w - s * 0.16, 1.10, 4.05), at(w - s * 0.16, 1.22, 4.05), 0.03)
+        for i in 0..11 { beam(mut dark, at(w - s * 0.05, 8.32 + 0.085 * i.to_f32(), 0.45), at(w - s * 0.05, 8.32 + 0.085 * i.to_f32(), 1.42), out, 0.055, 0.05) }
+        beam(mut dark, at(w - s * 0.16, 7.42, 0.28), at(w - s * 0.16, 7.42, 0.58), out, 0.20, 0.12)
+
+        // Practice hoops on the second arch from each end, both sides.
+        for e in [-1.0f32, 1.0] {
+            let face = if e < 0.0 { 0.0 } else { 2.0 * quarter }
+            let p = bloodshot.Transform3D.at(at(s * 9.675, 2.70, e * 10.90)).yaw(face)
+            hoop(mut white, mut red, mut dark, p, 1.2, 0.95)
+            for q in [-0.32f32, 0.32] {
+                for h in [2.78f32, 3.35] { beam(mut steel, at(s * 9.675 + q, h, e * 11.02), at(s * 9.675 + 0.35 * q, h, e * (leg_in(h) + 0.06)), UP, 0.05, 0.07) }
+                beam(mut steel, at(s * 9.675 + q, 2.76, e * 11.05), at(s * 9.675 + q, 3.40, e * 11.05), out, 0.09, 0.05)
+                rod(mut steel, at(s * 9.675 + 0.6 * q, 2.80, e * 11.25), at(s * 9.675 + 0.5 * q, 3.33, e * 11.40), 0.018)
+            }
+            // Exit side notices.
+        }
+        // Main hoop, folded up under the ridge.
+        let low = at(s * 9.9, 7.68, 0.0)
+        let top = at(s * 9.25, 8.50, 0.0)
+        let up = top.sub(low).unit()
+        let ax = v(0.0, 0.0, 1.0)
+        hoop(mut white, mut red, mut dark, bloodshot.Transform3D { x: ax.mul(s), y: up, z: ax.mul(s).cross(up), origin: low }, 1.8, 1.05)
+        for q in [-0.4f32, 0.4] { beam(mut steel, low.add(ax.mul(q)).add(ax.mul(s).cross(up).mul(-0.08)), top.add(ax.mul(q)).add(ax.mul(s).cross(up).mul(-0.08)), out, 0.08, 0.08) }
+        beam(mut steel, at(s * 9.95, 7.30, 0.62), at(s * 9.75, 7.72, 0.30), out, 0.09, 0.09)
+        beam(mut steel, at(s * 9.95, 7.40, 0.62), at(s * 9.70, 8.62, s * -3.2), out, 0.10, 0.10)
+        // Notices on the green boards.
+        for q in [-0.15f32, -6.65] { notes.push_beveled_aabb(v(q - 0.13, FLOOR + 1.53, std.f32.min(s * (SIDE - 0.02), s * SIDE)), v(q + 0.13, FLOOR + 1.72, std.f32.max(s * (SIDE - 0.02), s * SIDE)), 0.002, 1) }
+        // Wire bracing in the bay after the entrance.
+        for e in [0.0f32, 1.0] { rod(mut steel, at(9.85, 0.2 + 6.2 * e, s * (SIDE - 0.2)), at(15.95, 6.4 - 6.2 * e, s * (SIDE - 0.2)), 0.011) }
+    }
+    // The narrow white door of the last bay, the extinguisher by the entrance and the sign above it.
+    white.push_beveled_aabb(v(19.85, FLOOR, SIDE - 0.05), v(20.55, FLOOR + 2.05, SIDE), 0.006, 2)
+    rod(mut red, at(9.72, 0.75, 12.35), at(9.72, 1.28, 12.35), 0.08)
+    beam(mut red, at(6.3, 2.53, SIDE - 0.14), at(6.8, 2.53, SIDE - 0.14), v(0.0, 0.0, 1.0), 0.11, 0.05)
+    // Umpire desk behind the net, open towards the wall. It belongs to the match layout.
+    beam(mut desk, at(-0.50, 0.74, -3.72), at(0.50, 0.74, -3.72), UP, 0.46, 0.03)
+    beam(mut desk, at(-0.48, 0.44, -3.51), at(0.48, 0.44, -3.51), v(0.0, 0.0, 1.0), 0.57, 0.02)
+    for x in [-0.48f32, 0.48] { beam(mut desk, at(x, 0.0, -3.72), at(x, 0.725, -3.72), v(0.0, 0.0, 1.0), 0.03, 0.42) }
+    Fixtures { white: move white, red: move red, steel: move steel, dark: move dark, desk: move desk, notes: move notes }
+}
+/// The flip scoreboard, 32 by 20 cm, leaning back a little.
+priv fn score_at() -> bloodshot.Transform3D { bloodshot.Transform3D.at(at(0.05, 0.875, -3.66)).pitch(-0.16) }
+
+/// Glass of sodium lamp `i` (0 to 5 along X, one an arch) on side `s` (-1 or 1 along Z), and the point it aims at.
+/// They hang on the -X face of the arches, by the knee, so that the whole row shows from the -X end.
+pub fn lamp(i: u64, s: f32) -> bloodshot.V3 { at(arch_x(i) - 0.38, 7.47, if s < 0.0 { -10.38 } else { 8.80 }) }
+pub fn lamp_aim(i: u64, s: f32) -> bloodshot.V3 {
+    let p = lamp(i, s)
+    v(p.x - 1.6, FLOOR, s * 4.6)
+}
+priv fn lamp_shells() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..ARCHES {
+        for s in [-1.0f32, 1.0] {
+            let p = lamp(i, s)
+            let d = lamp_aim(i, s).sub(p).unit()
+            let across = v(1.0, 0.0, 0.0)
+            let up = d.cross(across).unit()
+            // An open box around the glass.
+            for e in [-1.0f32, 1.0] {
+                beam(mut m, p.add(up.mul(0.15 * e)).add(across.mul(-0.21)).sub(d.mul(0.03)), p.add(up.mul(0.15 * e)).add(across.mul(0.21)).sub(d.mul(0.03)), d, 0.012, 0.14)
+                beam(mut m, p.add(across.mul(0.205 * e)).add(up.mul(-0.15)).sub(d.mul(0.03)), p.add(across.mul(0.205 * e)).add(up.mul(0.15)).sub(d.mul(0.03)), d, 0.012, 0.14)
+            }
+            beam(mut m, p.sub(d.mul(0.10)).add(across.mul(-0.2)), p.sub(d.mul(0.10)).add(across.mul(0.2)), d, 0.29, 0.10)
+            beam(mut m, p.sub(d.mul(0.12)), p.add(v(0.30, 0.10, s * 0.12)), UP, 0.03, 0.03)
+        }
+    }
+    m
+}
+
+priv fn picture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let path = "assets/club/panels/${name}.png"
+    try { std.sys.Fs.read(path)? } catch {
+        _ => fail bloodshot.Error { kind: bloodshot.ErrorKind.Io, detail: "salle_stj: cannot read ${path}, run from the repository root" }
+    }
+}
+
+/// Load the club pictures, bake every surface and build the meshes. Call once, before the first frame.
+pub fn hall(mut g: bloodshot.Geometry3D) -> Hall needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
+    let prints: Vec<bloodshot.Map3D> = []
+    for name in ["noir", "rose", "noir2"] {
+        let bytes = picture(name)?
+        prints.push(g.encoded_image(bytes.view_of())?.clamp())
+    }
+    let digits = g.encoded_image(picture("score")?.view_of())?.clamp()
+    let size: u32 = 2048
+    let glulam = planks(mut g, Planks { size, rows: 44u32, seed: 3u32, base: bloodshot.V3.srgb(204u8, 158u8, 104u8), tone: 0.13, grain: 0.42, knots: 0.35, gap: 0.0011 }, 1.2)?
+    let boards = planks(mut g, Planks { size, rows: 18u32, seed: 8u32, base: bloodshot.V3.srgb(206u8, 164u8, 104u8), tone: 0.16, grain: 0.46, knots: 0.55, gap: 0.0055 }, 3.0)?
+    let painted = planks(mut g, Planks { size, rows: 15u32, seed: 12u32, base: bloodshot.V3.srgb(70u8, 84u8, 64u8), tone: 0.10, grain: 0.22, knots: 0.0, gap: 0.0070 }, 3.5)?
+    let vinyl = bloodshot.Color2D.bake_par(size, size, VinylColor { k: Vinyl { size } }).upload_srgb(mut g)?
+    let sheen = bloodshot.Field2D.bake_par(size, size, VinylRough { k: Vinyl { size } }).upload_linear(mut g)?
+    let lacquer = bloodshot.Field2D.bake_par(1024u32, 1024u32, Lacquer { size: 1024u32 }).upload_linear(mut g)?
+
+    let bolts = bloodshot.Mesh3D {}
+    let timber = arches(mut bolts)
+    purlins(mut timber)
+    let green = bloodshot.Mesh3D {}
+    let pale = bloodshot.Mesh3D {}
+    walls(mut green, mut pale, mut timber)
+    let f = furniture()
+    bolts.push_mesh(f.steel, bloodshot.Transform3D {})
+    let floor = bloodshot.Mesh3D {}
+    floor.push_quad([v(-HALF, FLOOR, SIDE), v(HALF, FLOOR, SIDE), v(HALF, FLOOR, -SIDE), v(-HALF, FLOOR, -SIDE)], uv(0.0, 0.0), uv(2.0 * HALF / 5.0, 2.0 * SIDE / 5.0))
+    let board = bloodshot.Mesh3D {}
+    board.push_beveled_box(v(0.34, 0.22, 0.012), 0.004, 2, bloodshot.Transform3D.at(v(0.0, 0.0, -0.0075)))
+    let lines = marks(mut g)
+    Hall {
+        card: g.add(bloodshot.Mesh3D.panel()), floor: g.add(move floor), marks: move lines
+        timber: g.add(move timber), pale: g.add(move pale), green: g.add(move green), roof: g.add(roof())
+        frames: g.add(window_frames()), sheets: g.add(sheets()), lamps: g.add(lamp_shells()), white: g.add(f.white), red: g.add(f.red), desk: g.add(f.desk), dark: g.add(f.dark), notes: g.add(f.notes), glazing: g.add(glazing()), club: club_kit(mut g)
+        steel: g.add(move bolts), cloth: g.add(cloth()), poles: g.add(poles())
+        score: g.add(bloodshot.Mesh3D.panel()), board: g.add(move board)
+        table: table_kit(mut g, lacquer), arena: show_kit(mut g)?, glulam, boards, painted, vinyl, sheen, prints: move prints, digits
+    }
+}
+
+priv fn wood(k: Skin, roughness: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), albedo_map: k.color, normal_map: k.bump, normal_strength: 0.8, specular_aa: 1.0
+        roughness, ..bloodshot.Material3D {}
+    }
+}
+
+/// How much of each light is on: 1 is the everyday hall, 0 leaves the light out of the scene.
+@derive(Copy)
+pub struct Mood {
+    /// Daylight through the clerestory.
+    pub day: f32 = 1.0
+    /// All sodium lamps, bulbs and gable washes included.
+    pub hps: f32 = 1.0
+    /// Each arch on its own, multiplied by `hps`. Index as in `lamp`; 0 also drives the wash of the -X gable and 6 is the wash of the +X gable alone.
+    pub bays: [f32; 7] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    /// White key over the net and the back light.
+    pub court: f32 = 1.0
+    /// Magenta lights of the match table.
+    pub glow: f32 = 1.0
+    /// Blue evening behind the clerestory: the windows stay readable when the daylight is gone.
+    pub dusk: f32 = 0.0
+    /// The everyday club evening of the photo: fourteen ordinary tables in their barriers, no match court.
+    pub club: bool = false
+    /// The match night: the training tables beside the court make room for the stands.
+    pub stands: bool = false
+    /// Works in progress: the club layout with the middle barriers and one table pushed aside.
+    pub works: bool = false
+}
+
+/// Place the whole set and its lights. Call after `begin_shutter`; nothing in it moves.
+pub fn place(h: Hall, mut s: bloodshot.Scene3D) {
+    let mood = Mood {}
+    place_set(h, mut s, mood)
+    place_lights(h, mut s, mood)
+}
+
+/// Geometry and materials only. `mood` sets what the window sheets and the table give off.
+pub fn place_set(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
+    let still = bloodshot.Transform3D {}
+    s.instance(h.floor, still, bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), albedo_map: h.vinyl, roughness: 1.0, roughness_map: h.sheen
+        weather: bloodshot.Weathering { mottle: 0.35, scale: 0.35, ..bloodshot.Weathering {} }, ..bloodshot.Material3D {}
+    })
+    let inks = [paint(214u8, 212u8, 200u8, 0.34), paint(206u8, 168u8, 40u8, 0.34), paint(150u8, 34u8, 30u8, 0.34), paint(30u8, 32u8, 30u8, 0.34), paint(34u8, 70u8, 140u8, 0.34)]
+    for i in 0..5 { s.instance(h.marks[i], bloodshot.Transform3D.at(v(-0.13, 0.0, 0.0)), inks[i]) }
+    // The photo is more golden than the bare wood.
+    let gold = if mood.club { v(1.0, 0.86, 0.68) } else { v(1.0, 1.0, 1.0) }
+    s.instance(h.timber, still, bloodshot.Material3D { clearcoat: 0.35, coat_roughness: 0.38, albedo: gold, ..wood(h.glulam, 0.55) })
+    s.instance(h.pale, still, bloodshot.Material3D { albedo: gold, ..wood(h.boards, 0.58) })
+    s.instance(h.green, still, wood(h.painted, 0.46))
+    s.instance(h.roof, still, paint(196u8, 198u8, 192u8, 0.48))
+    s.instance(h.frames, still, paint(168u8, 172u8, 174u8, 0.45))
+    s.instance(h.sheets, still, bloodshot.Material3D { emission: v(0.40, 0.48, 0.60).mul(std.f32.max(mood.day, 0.0)).add(v(0.034, 0.074, 0.175).mul(mood.dusk)), ..paint(200u8, 206u8, 210u8, 0.5) })
+    s.instance(h.lamps, still, paint(44u8, 44u8, 46u8, 0.45))
+    s.instance(h.white, still, paint(222u8, 220u8, 212u8, 0.42))
+    s.instance(h.red, still, paint(176u8, 28u8, 24u8, 0.40))
+    s.instance(h.steel, still, paint(150u8, 154u8, 158u8, 0.36))
+
+    s.instance(h.dark, still, paint(26u8, 27u8, 32u8, 0.5))
+    s.instance(h.notes, still, paint(226u8, 206u8, 206u8, 0.6))
+    // What shows through the glazed entrance: a bright forecourt.
+    s.instance(h.glazing, still, bloodshot.Material3D { emission: v(0.80, 0.98, 1.08).mul(std.f32.max(mood.day, 0.0)), clearcoat: 1.0, coat_roughness: 0.04, ..paint(70u8, 80u8, 88u8, 0.3) })
+    // Dark glass behind the window light, seen when the daylight is off.
+    for e in [-1.0f32, 1.0] {
+        let pane = bloodshot.Transform3D { x: v(-e * 2.0 * WINDOWS, 0.0, 0.0), y: v(0.0, HEAD - SILL, 0.0), z: v(0.0, 0.0, -e), origin: at(0.0, 0.5 * (SILL + HEAD), e * (SIDE + 0.04)) }
+        s.instance(h.card, pane, bloodshot.Material3D { emission: v(0.038, 0.085, 0.215).mul(mood.dusk), ..paint(34u8, 38u8, 46u8, 0.3) })
+    }
+    if mood.club { place_club(h, mut s, mood.works); return }
+
+    s.instance(h.desk, still, paint(20u8, 20u8, 26u8, 0.45))
+    place_show_table(mut s, h.arena, mood.glow)
+    for t in spares() { if !(mood.stands && std.f32.abs(t.x) < 12.0 && t.z < 7.0) { place_table(mut s, h.table, bloodshot.Transform3D.at(v(t.x, 0.0, t.z)).yaw(t.turn), t.shade, false) } }
+
+    for f in fences() {
+        let m = bloodshot.Transform3D.at(v(f.x, FLOOR, f.z)).yaw(f.turn * 0.5 * std.f32.PI)
+        let fabric = if f.kind < 3 {
+            bloodshot.Material3D { albedo: v(0.92, 0.92, 0.92), albedo_map: h.prints[f.kind], roughness: 0.62, ..bloodshot.Material3D {} }
+        } else { paint(22u8, 26u8, 52u8, 0.62) }
+        s.instance(h.cloth, m, fabric)
+        s.instance(h.poles, m, paint(60u8, 62u8, 66u8, 0.4))
+    }
+    s.instance(h.board, score_at(), paint(18u8, 18u8, 20u8, 0.5))
+    s.instance(h.score, score_at().scaled(0.32, 0.20, 1.0), bloodshot.Material3D { albedo: v(0.9, 0.9, 0.9), albedo_map: h.digits, roughness: 0.5, ..bloodshot.Material3D {} })
+}
+
+/// Lights only. Goes with `place_set`.
+pub fn place_lights(h: Hall, mut s: bloodshot.Scene3D, mood: Mood) {
+    // Overcast daylight through the milky clerestory, stronger on the far side.
+    // The club evening is lit as the long exposure of the photo: open daylight, yellower and stronger lamps.
+    let lift: f32 = if mood.club { 2.2 } else { 1.0 }
+    let sky = v(0.80, 0.93, 1.12).mul(mood.day * if mood.club { 4.0 } else { 1.0 })
+    let mid = 0.5 * (SILL + HEAD)
+    for e in [-1.0f32, 1.0] {
+        if mood.day <= 0.0 { continue }
+        s.softbox(h.card, at(0.0, mid, e * (SIDE + 0.02)), v(-e * 2.0 * WINDOWS, 0.0, 0.0), v(0.0, HEAD - SILL, 0.0), sky.mul(if mood.club { if e < 0.0 { 0.7 } else { 2.4 } } else if e < 0.0 { 1.7 } else { 0.62 }))
+    }
+    // Blue hour: the same windows, faint and cold against the sodium.
+    if mood.club && mood.dusk > 0.0 && mood.day <= 0.0 { for e in [-1.0f32, 1.0] {
+        s.softbox(h.card, at(0.0, mid, e * (SIDE + 0.02)), v(-e * 2.0 * WINDOWS, 0.0, 0.0), v(0.0, HEAD - SILL, 0.0), v(0.10, 0.24, 0.62).mul(0.55 * mood.dusk))
+    } }
+    // Sodium lamps by the knees.
+    let amber = if mood.club { v(1.0, 0.52, 0.05) } else { v(1.06, 0.53, 0.15) }
+    for i in 0..ARCHES {
+        let on = mood.hps * mood.bays[i]
+        if on <= 0.0 { continue }
+        for e in [-1.0f32, 1.0] {
+            let p = lamp(i, e)
+            s.spot(h.card, bloodshot.Spot3D {
+                center: p, aim: lamp_aim(i, e), width: 0.38, height: 0.27, inner_deg: 34.0, outer_deg: 74.0, camera_visible: true
+                ..bloodshot.Spot3D { center: v(0.0, 0.0, 0.0), aim: v(0.0, 0.0, 0.0) }
+            }.irradiance_at_aim(amber.mul(if e < 0.0 { 1.9 * on * lift } else { 1.3 * on * lift })))
+            // The glow each lamp leaves on its own knee.
+            s.spot(h.card, bloodshot.Spot3D { center: p.add(v(-0.25, -0.15, -e * 0.45)), aim: at(arch_x(i), 7.5, e * 10.7), width: 0.2, height: 0.2, inner_deg: 30.0, outer_deg: 80.0 }
+                .irradiance_at_aim(v(1.0, 0.42, 0.03).mul(if e < 0.0 { 6.0 * on } else { 1.6 * on })))
+        }
+    }
+    // The match court: one hard white lamp above the net lights both players from the front and leaves their backs
+    // to the amber lamps. A back light on the far side draws the shoulders.
+    if mood.court > 0.0 && !mood.club {
+        s.spot(h.card, bloodshot.Spot3D { center: at(0.15, 5.7, 1.7), aim: v(0.0, FLOOR + 0.6, -0.1), width: 0.7, height: 0.45, inner_deg: 30.0, outer_deg: 52.0 }
+            .irradiance_at_aim(v(1.0, 0.88, 0.72).mul(6.6 * mood.court)))
+        s.spot(h.card, bloodshot.Spot3D { center: at(-0.6, 6.6, -5.4), aim: v(0.0, FLOOR + 1.0, 0.0), width: 0.6, height: 0.6, inner_deg: 24.0, outer_deg: 46.0 }
+            .irradiance_at_aim(v(1.0, 0.72, 0.42).mul(5.0 * mood.court)))
+    }
+    if !mood.club { show_table_lights(mut s, h.card, mood.glow) }
+    // Lamps that wash the gables, as the last pair of arches does.
+    for e in [-1.0f32, 1.0] {
+        let on = mood.hps * mood.bays[if e < 0.0 { 0 } else { 6 }]
+        if on <= 0.0 { continue }
+        s.spot(h.card, bloodshot.Spot3D { center: at(e * 16.6, 7.3, -9.0), aim: at(e * HALF, 5.0, -6.9), width: 0.38, height: 0.27, inner_deg: 6.0, outer_deg: 38.0 }
+            .irradiance_at_aim(amber.mul(if mood.club { 11.0 * on } else { 5.0 * on })))
+        s.spot(h.card, bloodshot.Spot3D { center: at(e * 16.6, 7.3, 8.3), aim: at(e * HALF, 5.2, 6.6), width: 0.38, height: 0.27, inner_deg: 6.0, outer_deg: 36.0 }
+            .irradiance_at_aim(amber.mul(if mood.club { 11.0 * on } else { 5.0 * on })))
+    }
+}
+
+/// Render settings the hall is lit for. Use with `BLOODSHOT_DENOISE=oidn BLOODSHOT_DENOISE_AUX=prefilter`: without the
+/// prefilter, thin far surfaces keep a speckle.
+pub fn trace() -> bloodshot.Trace3D {
+    bloodshot.Trace3D {
+        spp: 48u32, bounces: 4u32, coverage_filter: 0.6, filter_glossy: 0.15, firefly_limit: 60.0
+        environment: v(0.03, 0.03, 0.035), exposure: 0.74, ..bloodshot.Trace3D {}
+    }
+}
+
+/// Film grade that goes with `trace`.
+pub fn grade() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade { log_contrast: 1.16, bloom_threshold: 1.5, bloom_intensity: 0.03, bloom_radius_px: 22.0, vignette: 0.16 }
+}

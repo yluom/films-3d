@@ -1,0 +1,138 @@
+/// Baked surfaces of the TT Saint Jory hall: boards, laminated timber, vinyl floor and table lacquer.
+/// Every tile is square and seamless, with the wood grain running along U.
+namespace bloodshot.salle_stj
+
+priv const TILE_M: f32 = 2.0
+
+@inline priv fn ramp(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+@inline priv fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
+
+/// Rows of planks. `rows` planks fill the tile height, each with its own tone, grain, knots and one butt joint.
+@derive(Copy)
+priv struct Planks {
+    size: u32, rows: u32, seed: u32
+    base: bloodshot.V3
+    tone: f32 // Difference between planks.
+    grain: f32 // Contrast inside a plank.
+    knots: f32
+    gap: f32 // Groove half width in metres.
+}
+@derive(Copy)
+priv struct PlankAt { tone: f32, grain: f32, knot: f32, groove: f32 }
+
+priv fn Planks.at(k: Planks, x: u32, y: u32) -> PlankAt {
+    let n = bloodshot.Noise { seed: k.seed }
+    let u = (x.to_f32() + 0.5) / k.size.to_f32()
+    let w = (y.to_f32() + 0.5) / k.size.to_f32()
+    let t = w * k.rows.to_f32()
+    let row = std.f32.floor(t).to_i32()
+    let f = fract(t)
+    let high = TILE_M / k.rows.to_f32()
+    let own = fract(u + n.hash2(row, 7i32))
+    let broad = n.fbm2_tile(own, w, bloodshot.TileNoiseOptions { period_x: 3u32, period_y: k.rows * 5u32, octaves: 4u32, gain: 0.55 })
+    let fine = n.fbm2_tile(own, w, bloodshot.TileNoiseOptions { period_x: 14u32, period_y: k.rows * 22u32, octaves: 2u32, gain: 0.5 })
+    let knot: f32 = 0.0
+    for i in 0i32..2i32 {
+        if n.hash2(row, 20i32 + i) > k.knots { continue }
+        let kx = 0.08 + 0.84 * n.hash2(row, 30i32 + i)
+        let ky = 0.25 + 0.5 * n.hash2(row, 40i32 + i)
+        let dx = (own - kx) * TILE_M
+        let dy = (f - ky) * high
+        let r = 0.007 + 0.009 * n.hash2(row, 50i32 + i)
+        let d = std.f32.sqrt(dx * dx * 0.45 + dy * dy)
+        knot = std.f32.max(knot, 1.0 - ramp(0.45 * r, 1.3 * r, d))
+    }
+    let edge = std.f32.min(f, 1.0 - f) * high
+    let joint = std.f32.min(own, 1.0 - own) * TILE_M
+    PlankAt { tone: n.hash2(row, 3i32), grain: 0.65 * broad + 0.35 * fine, knot, groove: ramp(0.25 * k.gap, k.gap, std.f32.min(edge, joint * 1.6)) }
+}
+
+@derive(Copy)
+priv struct PlankColor { k: Planks }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for PlankColor {
+    fn eval(kernel: PlankColor, x: u32, y: u32) -> bloodshot.Rgba2D {
+        let k = kernel.k
+        let p = k.at(x, y)
+        let g = (p.grain - 0.5) * 2.0 * k.grain
+        let l = (1.0 + (p.tone - 0.5) * 2.0 * k.tone) * (1.0 + g) * (0.22 + 0.78 * p.groove) * (1.0 - 0.62 * p.knot)
+        // Darker grain is also redder.
+        let warm = std.f32.clamp(-g * 0.5 + 0.35 * p.knot, -0.2, 0.4)
+        bloodshot.Rgba2D {
+            r: std.f32.clamp(k.base.x * l * (1.0 + 0.25 * warm), 0.0, 1.0)
+            g: std.f32.clamp(k.base.y * l, 0.0, 1.0)
+            b: std.f32.clamp(k.base.z * l * (1.0 - 0.55 * warm), 0.0, 1.0), a: 1.0
+        }
+    }
+}
+@derive(Copy)
+priv struct PlankHeight { k: Planks }
+impl bloodshot.PixelKernel<f32> for PlankHeight {
+    fn eval(kernel: PlankHeight, x: u32, y: u32) -> f32 {
+        let p = kernel.k.at(x, y)
+        p.groove + 0.10 * p.grain - 0.05 * p.knot
+    }
+}
+
+/// Sports vinyl, 5 m a tile: mottled olive, fine speckle, black shoe marks.
+@derive(Copy)
+priv struct Vinyl { size: u32 }
+priv fn Vinyl.scuff(k: Vinyl, u: f32, w: f32) -> f32 {
+    let n = bloodshot.Noise { seed: 91u32 }
+    let a = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 15u32, period_y: 12u32, octaves: 2u32 })
+    let mask = n.fbm2_tile(u + 0.37, w + 0.11, bloodshot.TileNoiseOptions { period_x: 37u32, period_y: 41u32, octaves: 2u32 })
+    let thin = 1.0 - ramp(0.002, 0.008, std.f32.abs(a - 0.52))
+    thin * ramp(0.67, 0.80, mask)
+}
+@derive(Copy)
+priv struct VinylColor { k: Vinyl }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for VinylColor {
+    fn eval(kernel: VinylColor, x: u32, y: u32) -> bloodshot.Rgba2D {
+        let n = bloodshot.Noise { seed: 17u32 }
+        let u = (x.to_f32() + 0.5) / kernel.k.size.to_f32()
+        let w = (y.to_f32() + 0.5) / kernel.k.size.to_f32()
+        let cloud = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 5u32, period_y: 5u32, octaves: 5u32 }) - 0.5
+        let speck = n.hash2((x / 2u32).to_i32(), (y / 2u32).to_i32()) - 0.5
+        let l = (1.0 + 0.30 * cloud + 0.07 * speck) * (1.0 - 0.30 * kernel.k.scuff(u, w))
+        let c = bloodshot.V3.srgb(116u8, 118u8, 66u8)
+        bloodshot.Rgba2D { r: c.x * l, g: c.y * l, b: c.z * l, a: 1.0 }
+    }
+}
+@derive(Copy)
+priv struct VinylRough { k: Vinyl }
+impl bloodshot.PixelKernel<f32> for VinylRough {
+    fn eval(kernel: VinylRough, x: u32, y: u32) -> f32 {
+        let n = bloodshot.Noise { seed: 23u32 }
+        let u = (x.to_f32() + 0.5) / kernel.k.size.to_f32()
+        let w = (y.to_f32() + 0.5) / kernel.k.size.to_f32()
+        let wide = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 4u32, period_y: 4u32, octaves: 5u32 })
+        // Mop trails, long and faint.
+        let mop = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 2u32, period_y: 46u32, octaves: 3u32 })
+        std.f32.clamp(0.25 + 0.26 * (wide - 0.5) + 0.16 * (mop - 0.5) + 0.22 * kernel.k.scuff(u, w), 0.12, 0.7)
+    }
+}
+
+/// Satin table lacquer: faint cloudiness and hairline wear, 1 m a tile.
+@derive(Copy)
+priv struct Lacquer { size: u32 }
+impl bloodshot.PixelKernel<f32> for Lacquer {
+    fn eval(kernel: Lacquer, x: u32, y: u32) -> f32 {
+        let n = bloodshot.Noise { seed: 41u32 }
+        let u = (x.to_f32() + 0.5) / kernel.size.to_f32()
+        let w = (y.to_f32() + 0.5) / kernel.size.to_f32()
+        let cloud = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 6u32, period_y: 6u32, octaves: 5u32 }) - 0.5
+        let hair = n.fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: 5u32, period_y: 90u32, octaves: 2u32 }) - 0.5
+        std.f32.clamp(0.30 + 0.07 * cloud + 0.03 * hair, 0.15, 0.6)
+    }
+}
+
+@derive(Copy)
+priv struct Skin { color: bloodshot.Map3D, bump: bloodshot.Map3D }
+
+priv fn planks(mut g: bloodshot.Geometry3D, k: Planks, relief: f32) -> Skin needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let color = bloodshot.Color2D.bake_par(k.size, k.size, PlankColor { k })
+    let high = bloodshot.Field2D.bake_par(k.size, k.size, PlankHeight { k })
+    Skin { color: color.upload_srgb(mut g)?, bump: high.to_normal(relief, .Repeat).upload_normal16(mut g)? }
+}

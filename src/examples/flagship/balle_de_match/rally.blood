@@ -1,0 +1,184 @@
+/// Ball physics and the timeline of the match point: serve, short game, opening loop, counter-loops, winner.
+namespace bloodshot.balle_de_match
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv const R: f32 = 0.020
+priv const DRAWN: f32 = 0.027 // The picture gets a slightly bigger ball than the physics.
+priv const LONG: f32 = 1.37
+priv const WIDE: f32 = 0.7625
+priv const FLOOR: f32 = -0.76
+priv const FENCE_X: f32 = 8.155 // The end barriers of the hall (`fences` in salle_stj/gym.blood).
+priv const SIDE_Z: f32 = -4.55 // The side barrier the winner runs to.
+priv const FILM_S: f32 = 12.24
+priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
+
+// Film time to world time: slow while the racket comes, a quick pass over each contact (the blade would else seem
+// to carry the ball), slow again once there is air between them.
+@derive(Copy)
+priv struct Pace { t: f32, speed: f32 }
+priv const PACES: u64 = 38
+priv fn paces() -> [Pace; 38] {
+    [
+        Pace { t: 0.000, speed: 0.7315 }, Pace { t: 1.200, speed: 0.7315 }, Pace { t: 1.500, speed: 1.0000 }, Pace { t: 2.500, speed: 1.0000 }
+        Pace { t: 2.600, speed: 0.2500 }, Pace { t: 2.665, speed: 0.1900 }, Pace { t: 2.720, speed: 0.1900 }, Pace { t: 2.880, speed: 0.6200 }
+        Pace { t: 3.050, speed: 0.7328 }, Pace { t: 3.650, speed: 0.7328 }, Pace { t: 3.850, speed: 0.2500 }, Pace { t: 4.050, speed: 0.4778 }
+        Pace { t: 5.060, speed: 0.4778 }, Pace { t: 5.180, speed: 0.0650 }, Pace { t: 5.440, speed: 0.0650 }, Pace { t: 5.475, speed: 0.2700 }
+        Pace { t: 5.545, speed: 0.2700 }, Pace { t: 5.575, speed: 0.0750 }, Pace { t: 5.680, speed: 0.0750 }, Pace { t: 5.860, speed: 0.4646 }
+        Pace { t: 6.640, speed: 0.4646 }, Pace { t: 6.700, speed: 0.0700 }, Pace { t: 6.777, speed: 0.0700 }, Pace { t: 6.805, speed: 0.2700 }
+        Pace { t: 6.875, speed: 0.2700 }, Pace { t: 6.900, speed: 0.0700 }, Pace { t: 6.970, speed: 0.0700 }, Pace { t: 7.020, speed: 0.6620 }
+        Pace { t: 7.620, speed: 0.6620 }, Pace { t: 7.690, speed: 0.0700 }, Pace { t: 7.777, speed: 0.0700 }, Pace { t: 7.805, speed: 0.2700 }
+        Pace { t: 7.875, speed: 0.2700 }, Pace { t: 7.900, speed: 0.0600 }, Pace { t: 7.985, speed: 0.0600 }, Pace { t: 8.000, speed: 0.4456 }
+        Pace { t: 8.300, speed: 0.4456 }, Pace { t: 8.500, speed: 1.0000 }
+    ]
+}
+priv fn world(t: f32) -> f32 {
+    let k = paces()
+    let w: f32 = 0.0
+    for i in 0..PACES - 1 {
+        let h = k[i + 1].t - k[i].t
+        let x = std.f32.clamp(t - k[i].t, 0.0, h)
+        w += k[i].speed * x + (k[i + 1].speed - k[i].speed) * x * x / (2.0 * h)
+    }
+    w + std.f32.max(t - k[PACES - 1].t, 0.0)
+}
+
+// Ball flight: drag, Magnus lift, and a bounce that trades spin for speed.
+@derive(Copy)
+priv struct Flight { p: bloodshot.V3, u: bloodshot.V3, s: bloodshot.V3 }
+priv const DT: f32 = 0.001
+
+priv fn fly(b: Flight) -> Flight {
+    let a = v(0.0, -9.81, 0.0).add(b.u.mul(-0.126 * b.u.length())).add(b.s.cross(b.u).mul(0.0022))
+    let u = b.u.add(a.mul(DT))
+    Flight { p: b.p.add(b.u.add(u).mul(0.5 * DT)), u, s: b.s }
+}
+
+priv fn bounce(b: Flight, floor: f32) -> Flight {
+    let down = -b.u.y
+    let slip = v(b.u.x, 0.0, b.u.z).add(b.s.cross(v(0.0, -R, 0.0)))
+    let j = v(-0.4 * slip.x, 0.0, -0.4 * slip.z)
+    let most = 0.25 * 1.88 * down
+    let l = j.length()
+    if l > most { j = j.mul(most / l) }
+    Flight { p: v(b.p.x, floor + DRAWN, b.p.z), u: v(b.u.x + j.x, 0.88 * down, b.u.z + j.z), s: b.s.add(v(0.0, -1.0, 0.0).cross(j).mul(1.5 / R)) }
+}
+
+@derive(Copy)
+priv enum Stroke { Serve, PushFore, PushBack, Loop, Block, Counter }
+
+/// One shot: where it lands, how long that takes, spin in turns per second, time until the next contact.
+@derive(Copy)
+priv struct Leg { stroke: Stroke, x: f32, z: f32, land_s: f32, spin: bloodshot.V3, next_s: f32 }
+
+priv fn point() -> Vec<Leg> {
+    [
+        Leg { stroke: .Serve, x: -1.162, z: -0.345, land_s: 0.105, spin: v(4.0, 14.0, 46.0), next_s: 0.74 }
+        Leg { stroke: .PushFore, x: -1.15, z: -0.26, land_s: 0.42, spin: v(0.0, 0.0, -42.0), next_s: 0.62 }
+        Leg { stroke: .Loop, x: 1.08, z: 0.12, land_s: 0.33, spin: v(0.0, 8.0, -100.0), next_s: 0.47 }
+        // The visitor loops too, with sidespin: the ball bends in flight and kicks a little off the table.
+        Leg { stroke: .Counter, x: -1.02, z: -0.26, land_s: 0.31, spin: v(0.0, 32.0, 88.0), next_s: 0.48 }
+        // Sidespin takes the winner further and further away from him.
+        Leg { stroke: .Counter, x: 1.10, z: -0.68, land_s: 0.26, spin: v(0.0, 60.0, -55.0), next_s: 4.4 }
+    ]
+}
+
+priv const SERVE_W: f32 = 2.20
+priv const TOSS_W: f32 = 1.62
+/// The ball the moment it leaves the palm.
+priv const TOSS: bloodshot.V3 = bloodshot.V3 { x: -1.76, y: 0.1951, z: -0.53 }
+/// Where the ball waits on the palm.
+priv const HOLD: bloodshot.V3 = bloodshot.V3 { x: -1.7455, y: 0.0433, z: -0.5340 }
+priv const SERVE_P: bloodshot.V3 = bloodshot.V3 { x: -1.87, y: 0.22, z: -0.50 }
+
+@derive(Copy)
+priv struct Event { w: f32, p: bloodshot.V3, by: u8, stroke: Stroke, speed: f32 } // by: 0 table, 1 left, 2 right
+
+priv struct Rally { path: Vec<bloodshot.V3>, turn: Vec<bloodshot.V3>, events: Vec<Event> }
+
+/// Aim each shot by shooting: fly it, look at the miss, correct the launch.
+priv fn aim(p: bloodshot.V3, s: bloodshot.V3, leg: Leg) -> bloodshot.V3 {
+    let goal = v(leg.x, DRAWN, leg.z)
+    let n = (leg.land_s / DT + 0.5).to_u64()
+    let u = goal.sub(p).mul(1.0 / leg.land_s)
+    for _k in 0..24 {
+        let b = Flight { p, u, s }
+        for _i in 0..n { b = fly(b) }
+        u = u.add(goal.sub(b.p).mul(0.8 / leg.land_s))
+    }
+    u
+}
+
+priv fn play() -> Rally {
+    let path: Vec<bloodshot.V3> = []
+    let turn: Vec<bloodshot.V3> = []
+    let events: Vec<Event> = []
+    let b = Flight { p: SERVE_P, u: v(0.0, 0.0, 0.0), s: v(0.0, 0.0, 0.0) }
+    let w = SERVE_W
+    let who: u8 = 1u8
+    for leg in point() {
+        let s = leg.spin.mul(std.f32.TAU)
+        let u = aim(b.p, s, leg)
+        events.push(Event { w, p: b.p, by: who, stroke: leg.stroke, speed: u.length() })
+        b = Flight { p: b.p, u, s }
+        for i in 0..(leg.next_s / DT + 0.5).to_u64() {
+            path.push(b.p)
+            turn.push(b.s)
+            b = fly(b)
+            let over = std.f32.abs(b.p.x) < 1.39 && std.f32.abs(b.p.z) < 0.785
+            if b.u.y < 0.0 && ((over && b.p.y < DRAWN && b.p.y > -0.05) || b.p.y < FLOOR + DRAWN) {
+                if over { events.push(Event { w: w + DT * (i + 1).to_f32(), p: b.p, by: 0u8, stroke: leg.stroke, speed: b.u.length() }) }
+                b = bounce(b, if over { 0.0 } else { FLOOR })
+            }
+            // The cloth of the barrier behind the visitor stops the winner.
+            if b.p.x > FENCE_X - DRAWN && b.u.x > 0.0 && b.p.y < FLOOR + 0.70 { b = Flight { p: v(FENCE_X - DRAWN, b.p.y, b.p.z), u: v(-0.22 * b.u.x, 0.5 * b.u.y, 0.5 * b.u.z), s: b.s.mul(0.2) } }
+            if b.p.z < SIDE_Z + DRAWN && b.u.z < 0.0 && b.p.y < FLOOR + 0.70 { b = Flight { p: v(b.p.x, b.p.y, SIDE_Z + DRAWN), u: v(0.5 * b.u.x, 0.5 * b.u.y, -0.22 * b.u.z), s: b.s.mul(0.2) } }
+        }
+        w += leg.next_s
+        who = 3u8 - who
+    }
+    Rally { path: move path, turn: move turn, events: move events }
+}
+
+priv fn ball_at(r: Rally, w: f32) -> bloodshot.V3 {
+    if w < SERVE_W {
+        let span = SERVE_W - TOSS_W
+        let u = std.f32.max(w - TOSS_W, 0.0) / span
+        if u <= 0.0 { return palm(w).add(v(0.0, 0.035, 0.0)) }
+        return TOSS.lerp(SERVE_P, u).add(v(0.0, 0.5 * 9.81 * span * span * u * (1.0 - u), 0.0))
+    }
+    let q = (w - SERVE_W) / DT
+    let i = q.to_u64()
+    if i + 1 >= r.path.len() { return r.path[r.path.len() - 1] }
+    r.path[i].lerp(r.path[i + 1], q - i.to_f32())
+}
+/// The ball's speed when it leaves the palm.
+priv fn toss_off() -> bloodshot.V3 {
+    let span = SERVE_W - TOSS_W
+    SERVE_P.sub(TOSS).mul(1.0 / span).add(v(0.0, 0.5 * 9.81 * span, 0.0))
+}
+/// Smoothest way from 0 to 1.
+priv fn rise(u0: f32) -> f32 {
+    let u = ui.clamp01(u0)
+    u * u * u * (10.0 + u * (6.0 * u - 15.0))
+}
+priv const LIFT_S: f32 = 0.238
+priv const DIP: f32 = 0.070
+/// The open palm that throws the serve: it rests, dips, then rises in one single curve that also carries the
+/// follow-through. The ball leaves where the hand brakes as hard as gravity: from there it flies on by itself, with
+/// the place and the speed of the palm.
+priv fn palm(w: f32) -> bloodshot.V3 {
+    let off = toss_off()
+    let u: f32 = 0.55
+    let k: f32 = 0.0
+    for _i in 0..30 {
+        k = off.y * LIFT_S / (30.0 * u * u * (1.0 - u) * (1.0 - u))
+        // Braking at `u` against the wanted 9.81.
+        let miss = k / (LIFT_S * LIFT_S) * u * (60.0 + u * (120.0 * u - 180.0)) + 9.81
+        u += miss * LIFT_S * LIFT_S / (k * 30.0) * 0.5
+    }
+    let from = TOSS_W - u * LIFT_S
+    let full = off.mul(k / off.y)
+    let dip = DIP * (rise((w - from + 0.26) / 0.34) - 1.0) + 0.0025 * std.f32.sin(2.4 * w) * (1.0 - rise((w - 0.9) / 0.3))
+    TOSS.add(full.mul(rise((w - from) / LIFT_S) - rise(u))).add(v(0.0, -dip - 0.035, 0.0))
+}

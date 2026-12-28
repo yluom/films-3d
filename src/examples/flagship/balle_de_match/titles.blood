@@ -1,0 +1,165 @@
+/// The score overlay of the match point and the club logo at the end.
+/// Times are match seconds: 0 is the first frame of the match, so a film with a prologue passes `t - offset`.
+namespace bloodshot.balle_de_match.titles
+
+/// Image slots taken by the logo: pass `title_images()` as `Scene.images`, or append it to yours.
+priv const MARK_SLOT: u32 = 1u32
+priv const WORD_SLOT: u32 = 2u32
+priv const HEAVY: u8 = 16u8
+priv const PLAIN: u8 = 17u8
+priv const FONT: str = "assets/club/Montserrat-roman.woff2"
+priv const EVENT: str = "WTT Champions Saint Jory"
+
+priv const FIRST_IN: f32 = 0.30
+priv const FIRST_OUT: f32 = 2.10
+priv const EXIT_S: f32 = 0.34
+/// The winner has landed; the board comes back, then the point is counted.
+pub const BACK_IN: f32 = 8.45
+pub const COUNTED: f32 = 8.75
+priv const BACK_OUT: f32 = 10.20
+pub const LOGO_IN: f32 = 10.541 // The celebration comes first; 1.241 s is three beats of the theme.
+
+priv const MAGENTA: ui.Color = ui.Color.srgb(212u8, 20u8, 121u8, 1.0)
+priv const WHITE: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+priv const NIGHT: ui.Color = ui.Color.srgb(10u8, 10u8, 10u8, 0.90)
+
+/// Measured once with the film: the widths of every line in the face that will draw it.
+@derive(Copy)
+pub struct Titles { pub club_face: bool, heavy: u8, plain: u8, home: f32, away: f32, games: f32, ten: f32, eleven: f32, nine: f32, call: f32, event: f32 }
+
+priv const NAME_PT: f32 = 14.0
+priv const GAMES_PT: f32 = 15.0
+priv const SCORE_PT: f32 = 18.0
+priv const CALL_PT: f32 = 16.0
+
+pub fn title_images() -> Vec<bloodshot.ImageSpec> {
+    [
+        bloodshot.ImageSpec { slot: MARK_SLOT, path: "assets/club/logo-mark-cut.png" }
+        bloodshot.ImageSpec { slot: WORD_SLOT, path: "assets/club/logo-word-cut.png" }
+    ]
+}
+
+/// Binds the club typeface for drawing: pass as `Scene.fonts`. The files are registered by `make_titles`.
+pub fn title_fonts() -> Vec<bloodshot.FontSpec> {
+    [
+        bloodshot.FontSpec { slot: HEAVY, spec: "Montserrat-ExtraBold", weight: 3u8 }
+        bloodshot.FontSpec { slot: PLAIN, spec: "Montserrat-SemiBold", weight: 2u8 }
+    ]
+}
+
+/// Loads the club typeface (Montserrat) and measures the lines. Falls back to the system face.
+pub fn make_titles() -> Titles needs { bloodshot.TextHost } {
+    let ok = bloodshot.register_font_file("$FONT#Montserrat-ExtraBold", HEAVY) && bloodshot.register_font_file("$FONT#Montserrat-SemiBold", PLAIN)
+    let heavy = if ok { HEAVY } else { ui.FACE_BOLD }
+    let plain = if ok { PLAIN } else { ui.FACE_SEMIBOLD }
+    Titles {
+        club_face: ok, heavy, plain
+        home: bloodshot.exact_advance("TT SAINT JORY", NAME_PT, heavy), away: bloodshot.exact_advance("VISITEURS", NAME_PT, heavy)
+        games: bloodshot.exact_advance("2", GAMES_PT, heavy), ten: bloodshot.exact_advance("10", SCORE_PT, heavy)
+        eleven: bloodshot.exact_advance("11", SCORE_PT, heavy), nine: bloodshot.exact_advance("9", SCORE_PT, heavy)
+        call: bloodshot.exact_advance("Balle de match", CALL_PT, heavy), event: bloodshot.exact_advance(EVENT, CALL_PT, plain)
+    }
+}
+
+priv fn out(t: f32, from: f32, span: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01((t - from) / span)) }
+priv fn away(t: f32, from: f32, span: f32) -> f32 { let u = ui.clamp01((t - from) / span); u * u * (3.0 - 2.0 * u) }
+
+/// One line of text whose capitals are centred on `mid`.
+priv fn line(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, x: f32, mid: f32, pt: f32, face: u8, color: ui.Color) {
+    stage.type_line(mut v0, key, text, x, mid - 0.61 * pt, bloodshot.TypeStyle.new(pt, face, color))
+}
+
+priv const X: f32 = 46.0
+priv const HIGH: f32 = 36.0 // Before the serve: above the racket and the ball.
+priv const LOW: f32 = 446.0 // After the point: clear of the screen.
+priv const ROW: f32 = 30.0 // One line of the board per side.
+priv const PAD: f32 = 12.0
+priv const GAMES_W: f32 = 34.0
+priv const POINTS_W: f32 = 46.0
+
+/// The board: one row per side, games won, then the points of the deciding game on the club colour.
+priv fn board(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32, from: f32, to: f32, call: bool) {
+    let top = if call { HIGH } else { LOW }
+    let shown = out(t, from, 0.55)
+    let gone = away(t, to, EXIT_S)
+    let mark_w: f32 = 40.0
+    let name_x = X + PAD + mark_w + 11.0
+    let games_x = name_x + std.f32.max(k.home, k.away) + PAD + 2.0
+    let points_x = games_x + GAMES_W
+    let wide = points_x + POINTS_W - X
+    let tall = 2.0 * ROW
+    let (one, two) = (top + 0.5 * ROW, top + 1.5 * ROW)
+    let under = top + tall + 6.0
+    if call {
+        // The stakes slide out from under the board.
+        let tag = out(t, from + 0.28, 0.5)
+        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: -18.0 * (1.0 - tag) - 8.0 * gone, opacity: ui.clamp01((t - from - 0.28) / 0.12) * (1.0 - gone) })
+        let pill = k.call + 26.0
+        let _ = bloodshot.draw_panel_spec(mut v0, "call.box", ui.Rect.new(X, under, pill, 32.0), bloodshot.PanelSpec { radius: 7.0, fill: MAGENTA })
+        line(mut v0, mut stage, "call", "Balle de match", X + 13.0, under + 16.0, CALL_PT, k.heavy, WHITE)
+        stage.layer_end(v0)
+    }
+    let tx = -26.0 * (1.0 - shown) - 12.0 * gone
+    let fade = ui.clamp01((t - from) / 0.14) * (1.0 - gone)
+    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, opacity: fade })
+    let _ = bloodshot.draw_panel_spec(mut v0, "board", ui.Rect.new(X, top, wide, tall), bloodshot.PanelSpec { radius: 10.0, fill: NIGHT })
+    let _ = bloodshot.draw_panel_spec(mut v0, "points", ui.Rect.new(points_x, top, POINTS_W, tall), bloodshot.PanelSpec { radius: 10.0, fill: MAGENTA })
+    let _ = bloodshot.draw_panel_spec(mut v0, "points.edge", ui.Rect.new(points_x, top, 12.0, tall), bloodshot.PanelSpec { fill: MAGENTA })
+    let _ = bloodshot.draw_panel_spec(mut v0, "rule", ui.Rect.new(name_x, top + ROW - 0.5, wide - (name_x - X) - 8.0, 1.0), bloodshot.PanelSpec { fill: ui.Color.srgb(255u8, 255u8, 255u8, 0.22) })
+    let mark_h = mark_w * 444.0 / 568.0
+    stage.image(MARK_SLOT, ui.Rect.new(X + PAD - 2.0, top + ROW - 0.5 * mark_h, mark_w, mark_h), 1.0)
+    line(mut v0, mut stage, "home", "TT SAINT JORY", name_x, one, NAME_PT, k.heavy, WHITE)
+    line(mut v0, mut stage, "away", "VISITEURS", name_x, two, NAME_PT, k.heavy, WHITE)
+    let games_mid = games_x + 0.5 * GAMES_W - 2.0
+    line(mut v0, mut stage, "away.games", "2", games_mid - 0.5 * k.games, two, GAMES_PT, k.heavy, WHITE)
+    let centre = points_x + 0.5 * POINTS_W
+    line(mut v0, mut stage, "away.points", "9", centre - 0.5 * k.nine, two, SCORE_PT, k.heavy, WHITE)
+    stage.layer_end(v0)
+
+    // Our points ride on their own layer: the old count leaves before the new one lands.
+    let swap = if call { 0.0 } else { ui.clamp01((t - COUNTED) / 0.4) }
+    let old = ui.clamp01(1.0 - 2.0 * swap)
+    let fresh = ui.clamp01(2.0 * swap - 1.0)
+    if old > 0.0 {
+        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, ty: -8.0 * (1.0 - old), opacity: fade * old })
+        line(mut v0, mut stage, "home.games", "2", games_mid - 0.5 * k.games, one, GAMES_PT, k.heavy, WHITE)
+        line(mut v0, mut stage, "ten", "10", centre - 0.5 * k.ten, one, SCORE_PT, k.heavy, WHITE)
+        stage.layer_end(v0)
+    }
+    if fresh > 0.0 {
+        let grow = 1.0 + 0.30 * (1.0 - out(t, COUNTED + 0.2, 0.4))
+        stage.layer_begin(v0, bloodshot.gpu.LayerTransform { tx, sx: grow, sy: grow, anchor_x: centre, anchor_y: one, opacity: fade * fresh })
+        line(mut v0, mut stage, "home.games.won", "3", games_mid - 0.5 * k.games, one, GAMES_PT, k.heavy, WHITE)
+        line(mut v0, mut stage, "eleven", "11", centre - 0.5 * k.eleven, one, SCORE_PT, k.heavy, WHITE)
+        stage.layer_end(v0)
+    }
+}
+
+priv fn ending(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
+    let dim = out(t, LOGO_IN, 0.7)
+    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { opacity: dim })
+    let _ = bloodshot.draw_panel_spec(mut v0, "dim", ui.Rect.new(0.0, 0.0, 960.0, 540.0), bloodshot.PanelSpec { fill: ui.Color.srgb(8u8, 6u8, 9u8, 0.64) })
+    stage.layer_end(v0)
+
+    let wide: f32 = 300.0
+    let tall = wide * 444.0 / 568.0
+    let top: f32 = 122.0
+    let rise = out(t, LOGO_IN, 0.75)
+    let size = 0.90 + 0.10 * rise + 0.012 * ui.clamp01((t - LOGO_IN) / 2.0)
+    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { sx: size, sy: size, anchor_x: 480.0, anchor_y: top + 0.5 * tall, opacity: ui.clamp01((t - LOGO_IN) / 0.16) })
+    stage.image(MARK_SLOT, ui.Rect.new(480.0 - 0.5 * wide, top, wide, tall), 1.0)
+    stage.layer_end(v0)
+
+    let word = out(t, LOGO_IN + 0.16, 0.7)
+    let word_w: f32 = 330.0
+    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: 22.0 * (1.0 - word), opacity: ui.clamp01((t - LOGO_IN - 0.16) / 0.18) })
+    stage.image(WORD_SLOT, ui.Rect.new(480.0 - 0.5 * word_w, top + tall + 16.0, word_w, word_w * 92.0 / 740.0), 1.0)
+    stage.layer_end(v0)
+}
+
+/// Draws whatever belongs on the picture at match time `t`; nothing before 0. Call last, after the scene and the grade.
+pub fn draw_titles(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
+    if t >= FIRST_IN && t < FIRST_OUT + EXIT_S { board(k, mut v0, mut stage, t, FIRST_IN, FIRST_OUT, true) }
+    if t >= BACK_IN && t < BACK_OUT + EXIT_S { board(k, mut v0, mut stage, t, BACK_IN, BACK_OUT, false) }
+    if t >= LOGO_IN { ending(mut v0, mut stage, t) }
+}

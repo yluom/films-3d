@@ -1,0 +1,324 @@
+/// The public of the match night: dark generic figures without faces on low stands behind the far barriers and both ends,
+/// the umpire at the desk, a few phone lights, and the paper that falls after the point. A figure is a smooth union of
+/// tapered limbs, meshed once; every person is one body and two arms, placed again in each frame.
+namespace bloodshot.salle_stj
+
+priv struct Crowd {
+    /// Six bodies: four seated, two standing. Then the arms: bent and raised, left and right.
+    bodies: Vec<bloodshot.MeshId>, bent: [bloodshot.MeshId; 2], high: [bloodshot.MeshId; 2]
+    stands: bloodshot.MeshId, chair: bloodshot.MeshId, slip: bloodshot.MeshId, card: bloodshot.MeshId, wear: Vec<bloodshot.Map3D>
+}
+priv const SITTING: u64 = 4
+priv const UPRIGHT: u64 = 2
+priv const OUTFITS: u64 = 7
+/// Colour cells of an outfit picture.
+priv const TOP: u64 = 0
+priv const LEGS: u64 = 1
+priv const SKIN: u64 = 2
+priv const HAIR: u64 = 3
+priv const SHOES: u64 = 4
+
+priv fn draw_lot(n: u32) -> f32 {
+    let k = n.wrapping_mul(0x9e3779b9u32) ^ 0x2545f491u32
+    k = (k ^ (k >> 16u32)).wrapping_mul(0x7feb352du32)
+    k = (k ^ (k >> 15u32)).wrapping_mul(0x846ca68bu32)
+    k = k ^ (k >> 16u32)
+    (k >> 8u32).to_f32() / 16777216.0
+}
+
+/// A tapered limb and the colour cell it wears.
+@derive(Copy)
+priv struct Limb { a: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32, tint: u64 }
+priv fn limb_far(l: Limb, p: bloodshot.V3) -> f32 {
+    let d = l.b.sub(l.a)
+    let t = std.f32.clamp(p.sub(l.a).dot(d) / std.f32.max(d.dot(d), 0.000001), 0.0, 1.0)
+    p.sub(l.a.add(d.mul(t))).length() - (l.ra + (l.rb - l.ra) * t)
+}
+/// Distance to the whole figure, limbs melted together over 5 cm, and the cell of the nearest limb.
+priv fn figure_far(k: [Limb], p: bloodshot.V3) -> (f32, u64) {
+    let d: f32 = 9.0
+    let near: f32 = 9.0
+    let tint: u64 = 0
+    for l in k {
+        let e = limb_far(l, p)
+        if e < near { near = e; tint = l.tint }
+        // The head stays crisp on its neck.
+        let soft: f32 = if l.tint == HAIR || l.tint == SKIN { 0.018 } else { 0.05 }
+        let h = std.f32.max(soft - std.f32.abs(d - e), 0.0) / soft
+        d = std.f32.min(d, e) - 0.25 * h * h * soft
+    }
+    (d, tint)
+}
+/// Surface nets over the box `lo` to `hi`: one vertex a crossed cell, one quad a crossed edge.
+priv fn flesh_out(k: [Limb], lo: bloodshot.V3, hi: bloodshot.V3, step: f32) -> bloodshot.Mesh3D {
+    let nx = ((hi.x - lo.x) / step).to_u64() + 2
+    let ny = ((hi.y - lo.y) / step).to_u64() + 2
+    let nz = ((hi.z - lo.z) / step).to_u64() + 2
+    let field: Vec<f32> = []
+    for z in 0..nz { for y in 0..ny { for x in 0..nx {
+        let (d, _) = figure_far(k, lo.add(v(x.to_f32(), y.to_f32(), z.to_f32()).mul(step)))
+        field.push(d)
+    } } }
+    let cell: Vec<bloodshot.V3> = Vec.filled<bloodshot.V3>(nx * ny * nz, v(0.0, 0.0, 0.0))
+    let strides = [1u64, nx, nx * ny]
+    for z in 0..(nz - 1) { for y in 0..(ny - 1) { for x in 0..(nx - 1) {
+        let i = x + nx * (y + ny * z)
+        let sum = v(0.0, 0.0, 0.0)
+        let hits: f32 = 0.0
+        for axis in 0..3 { for c in 0..4 {
+            let a: [u64; 3] = [0, 0, 0]
+            a[(axis + 1) % 3] = c % 2
+            a[(axis + 2) % 3] = c / 2
+            let j = i + a[0] + nx * a[1] + nx * ny * a[2]
+            let f0 = field[j]
+            let f1 = field[j + strides[axis]]
+            if (f0 < 0.0) == (f1 < 0.0) { continue }
+            let t = f0 / (f0 - f1)
+            let q = [a[0].to_f32(), a[1].to_f32(), a[2].to_f32()]
+            q[axis] = t
+            sum = sum.add(v(q[0], q[1], q[2]))
+            hits += 1.0
+        } }
+        if hits > 0.0 { cell[i] = lo.add(v(x.to_f32(), y.to_f32(), z.to_f32()).add(sum.mul(1.0 / hits)).mul(step)) }
+    } } }
+    let m = bloodshot.Mesh3D {}
+    for z in 1..(nz - 1) { for y in 1..(ny - 1) { for x in 1..(nx - 1) {
+        let i = x + nx * (y + ny * z)
+        for axis in 0..3 {
+            let f0 = field[i]
+            let f1 = field[i + strides[axis]]
+            if (f0 < 0.0) == (f1 < 0.0) { continue }
+            let u = strides[(axis + 1) % 3]
+            let w = strides[(axis + 2) % 3]
+            let q = [cell[i - u - w], cell[i - w], cell[i], cell[i - u]]
+            if f0 >= 0.0 { q = [q[3], q[2], q[1], q[0]] }
+            let (_, tint) = figure_far(k, q[0].add(q[2]).mul(0.5))
+            let base = m.positions.len()
+            for p in q {
+                let e: f32 = 0.006
+                let (gx1, _) = figure_far(k, p.add(v(e, 0.0, 0.0)))
+                let (gx0, _) = figure_far(k, p.sub(v(e, 0.0, 0.0)))
+                let (gy1, _) = figure_far(k, p.add(v(0.0, e, 0.0)))
+                let (gy0, _) = figure_far(k, p.sub(v(0.0, e, 0.0)))
+                let (gz1, _) = figure_far(k, p.add(v(0.0, 0.0, e)))
+                let (gz0, _) = figure_far(k, p.sub(v(0.0, 0.0, e)))
+                m.vertex(p, v(gx1 - gx0, gy1 - gy0, gz1 - gz0).unit(), (tint.to_f32() + 0.5) / 8.0, 0.5)
+            }
+            m.triangle(base, base + 1, base + 2)
+            m.triangle(base, base + 2, base + 3)
+        }
+    } } }
+    m
+}
+
+/// Shoulder of a body, from its feet.
+priv fn shoulder(seated: bool, side: f32) -> bloodshot.V3 { v(side * 0.185, if seated { 0.99 } else { 1.41 }, if seated { 0.03 } else { 0.0 }) }
+/// A body without arms, looking towards +Z. `kind` changes hair, build and stance.
+priv fn body(seated: bool, kind: u64) -> bloodshot.Mesh3D {
+    let k: Vec<Limb> = []
+    let hip: f32 = if seated { 0.53 } else { 0.95 }
+    let neck = if seated { v(0.0, 1.07, 0.05) } else { v(0.0, 1.49, 0.01) }
+    let stout: f32 = if kind % 2 == 1 { 0.022 } else { 0.0 }
+    // Shoulders, chest, waist, seat.
+    let top = neck.sub(v(0.0, 0.09, 0.02))
+    k.push(Limb { a: top.add(v(-0.125, 0.0, 0.0)), b: top.add(v(0.125, 0.0, 0.0)), ra: 0.072, rb: 0.072, tint: TOP })
+    k.push(Limb { a: top.add(v(-0.075, -0.13, 0.015)), b: top.add(v(0.075, -0.13, 0.015)), ra: 0.105 + stout, rb: 0.105 + stout, tint: TOP })
+    k.push(Limb { a: v(-0.055, hip + 0.17, 0.0), b: v(0.055, hip + 0.17, 0.0), ra: 0.108 + 1.5 * stout, rb: 0.108 + 1.5 * stout, tint: TOP })
+    k.push(Limb { a: v(-0.075, hip + 0.02, -0.01), b: v(0.075, hip + 0.02, -0.01), ra: 0.112 + stout, rb: 0.112 + stout, tint: TOP })
+    for e in [-1.0f32, 1.0] {
+        let wide: f32 = if seated { 0.12 + 0.02 * kind.to_f32() } else { 0.11 + 0.02 * kind.to_f32() }
+        let knee = if seated { v(e * wide, 0.51, 0.42) } else { v(e * wide * 0.9, 0.50, 0.03) }
+        let ankle = if seated { v(e * wide, 0.09, 0.38 - 0.05 * e * (kind % 3).to_f32()) } else { v(e * wide, 0.09, 0.0) }
+        k.push(Limb { a: v(e * 0.085, hip, 0.0), b: knee, ra: 0.085 + 0.5 * stout, rb: 0.060, tint: LEGS })
+        k.push(Limb { a: knee, b: ankle, ra: 0.058, rb: 0.046, tint: LEGS })
+        k.push(Limb { a: ankle.add(v(0.0, -0.045, -0.02)), b: ankle.add(v(e * 0.02, -0.055, 0.15)), ra: 0.043, rb: 0.036, tint: SHOES })
+    }
+    // Head: a skull, a jaw, hair of four kinds.
+    k.push(Limb { a: neck.sub(v(0.0, 0.04, 0.0)), b: neck.add(v(0.0, 0.05, 0.01)), ra: 0.054, rb: 0.050, tint: SKIN })
+    let skull = neck.add(v(0.0, 0.155, 0.012))
+    k.push(Limb { a: skull, b: skull.add(v(0.0, -0.075, 0.032)), ra: 0.083, rb: 0.052, tint: SKIN })
+    k.push(Limb { a: skull.add(v(0.0, 0.022, -0.022)), b: skull.add(v(0.0, 0.036, 0.016)), ra: 0.089, rb: 0.080, tint: HAIR })
+    if kind == 1 { for e in [-1.0f32, 1.0] { k.push(Limb { a: skull.add(v(e * 0.055, -0.01, -0.03)), b: skull.add(v(e * 0.075, -0.20, -0.02)), ra: 0.050, rb: 0.034, tint: HAIR }) } }
+    if kind == 2 { k.push(Limb { a: skull.add(v(0.0, 0.05, 0.05)), b: skull.add(v(0.0, 0.035, 0.125)), ra: 0.045, rb: 0.022, tint: TOP }) }
+    if kind == 3 { k.push(Limb { a: skull.add(v(0.0, 0.05, -0.10)), b: skull.add(v(0.0, 0.065, -0.115)), ra: 0.040, rb: 0.036, tint: HAIR }) }
+    let high = if seated { 1.42f32 } else { 1.86 }
+    flesh_out(k.view_of(), v(-0.36, -0.04, -0.30), v(0.36, high, if seated { 0.68 } else { 0.30 }), 0.021)
+}
+/// An arm about its shoulder: bent with the hand in front, or raised with a slack elbow.
+priv fn arm(side: f32, up: bool) -> bloodshot.Mesh3D {
+    let elbow = if up { v(side * 0.10, 0.25, 0.07) } else { v(side * 0.045, -0.27, 0.02) }
+    let wrist = if up { v(side * 0.09, 0.49, 0.10) } else { v(side * -0.055, -0.325, 0.24) }
+    let hand = if up { v(side * 0.08, 0.61, 0.11) } else { v(side * -0.095, -0.325, 0.33) }
+    let k = [
+        Limb { a: v(0.0, 0.0, 0.0), b: elbow, ra: 0.056, rb: 0.043, tint: TOP }
+        Limb { a: elbow, b: wrist, ra: 0.042, rb: 0.032, tint: TOP }
+        Limb { a: wrist, b: hand, ra: 0.028, rb: 0.036, tint: SKIN }
+    ]
+    flesh_out(k, v(-0.22, if up { -0.09 } else { -0.42 }, -0.10), v(0.22, if up { 0.72 } else { 0.10 }, if up { 0.22 } else { 0.42 }), 0.018)
+}
+priv fn crowd(mut g: bloodshot.Geometry3D) -> Crowd {
+    let bodies: Vec<bloodshot.MeshId> = []
+    for i in 0..SITTING { bodies.push(g.add(body(true, i))) }
+    for i in 0..UPRIGHT { bodies.push(g.add(body(false, i))) }
+    // Outfits in sRGB: top, trousers, skin, hair, shoes.
+    let dyes: [[[u8; 3]; 5]; 7] = [
+        [[44u8, 48u8, 62u8], [30u8, 32u8, 40u8], [168u8, 122u8, 98u8], [34u8, 26u8, 22u8], [60u8, 60u8, 64u8]]
+        [[92u8, 96u8, 104u8], [34u8, 40u8, 58u8], [196u8, 150u8, 126u8], [92u8, 66u8, 42u8], [120u8, 120u8, 124u8]]
+        [[150u8, 22u8, 92u8], [28u8, 28u8, 34u8], [182u8, 136u8, 112u8], [48u8, 34u8, 26u8], [150u8, 150u8, 154u8]]
+        [[30u8, 30u8, 34u8], [44u8, 46u8, 52u8], [112u8, 74u8, 56u8], [20u8, 18u8, 18u8], [40u8, 40u8, 44u8]]
+        [[112u8, 124u8, 146u8], [38u8, 44u8, 66u8], [188u8, 142u8, 118u8], [110u8, 104u8, 100u8], [70u8, 60u8, 52u8]]
+        [[38u8, 62u8, 104u8], [30u8, 30u8, 36u8], [140u8, 96u8, 74u8], [28u8, 22u8, 20u8], [110u8, 110u8, 116u8]]
+        [[70u8, 58u8, 54u8], [36u8, 36u8, 40u8], [204u8, 160u8, 138u8], [128u8, 92u8, 54u8], [48u8, 44u8, 42u8]]
+    ]
+    let wear: Vec<bloodshot.Map3D> = []
+    for d in dyes {
+        let px: Vec<u8> = []
+        for _ in 0..4 { for i in 0..32 { let c = d[std.num.min(i / 4, 4)]; px.push(c[0]); px.push(c[1]); px.push(c[2]); px.push(255u8) } }
+        wear.push(try { g.image(32u32, 4u32, px.view_of())?.clamp() } catch { _ => bloodshot.Map3D {} })
+    }
+    let stands = bloodshot.Mesh3D {}
+    for r in 0..3 {
+        let (z, high) = far_row(r)
+        tier(mut stands, at(-6.7, high, z), at(6.7, high, z), v(0.0, 0.0, -1.0), high)
+    }
+    for e in [-1.0f32, 1.0] { for r in 0..2 {
+        let (x, high) = end_row(r)
+        tier(mut stands, at(e * x, high, -5.8), at(e * x, high, 5.6), v(e, 0.0, 0.0), high)
+    } }
+    // Skirts behind the last rows: no lit wall between the legs.
+    beam(mut stands, at(-6.7, 0.62, -8.46), at(6.7, 0.62, -8.46), UP, 0.04, 1.24)
+    for e in [-1.0f32, 1.0] { beam(mut stands, at(e * 11.20, 0.50, -5.8), at(e * 11.20, 0.50, 5.6), UP, 0.04, 1.00) }
+    // The umpire's chair.
+    let chair = bloodshot.Mesh3D {}
+    beam(mut chair, at(-0.21, 0.43, -4.13), at(0.21, 0.43, -4.13), UP, 0.40, 0.03)
+    beam(mut chair, at(-0.20, 0.72, -4.33), at(0.20, 0.72, -4.33), UP, 0.02, 0.26)
+    for x in [-0.19f32, 0.19] { for z in [-4.32f32, -3.95] { rod(mut chair, at(x, 0.0, z), at(x, if z < -4.2 { 0.84 } else { 0.42 }, z), 0.012) } }
+    let slip = bloodshot.Mesh3D {}
+    let a = [v(-0.5, -0.5, 0.0), v(0.5, -0.5, 0.0), v(0.5, 0.5, 0.0), v(-0.5, 0.5, 0.0)]
+    slip.push_quad(a, uv(0.0, 0.0), uv(1.0, 1.0))
+    slip.push_quad([a[3], a[2], a[1], a[0]], uv(0.0, 0.0), uv(1.0, 1.0))
+    Crowd {
+        bodies: move bodies, bent: [g.add(arm(-1.0, false)), g.add(arm(1.0, false))], high: [g.add(arm(-1.0, true)), g.add(arm(1.0, true))]
+        stands: g.add(move stands), chair: g.add(move chair), slip: g.add(move slip), card: g.add(bloodshot.Mesh3D.panel()), wear: move wear
+    }
+}
+/// Rows of the far stand (z, floor) under the screen, and of the end stands (distance from the net, floor). They stay low:
+/// the screen, the hoops and the green boards show over the heads.
+priv fn far_row(r: u64) -> (f32, f32) { (-6.45 - 0.78 * r.to_f32(), 0.02 + 0.20 * r.to_f32()) }
+priv fn end_row(r: u64) -> (f32, f32) { (9.95 + 0.80 * r.to_f32(), 0.02 + 0.20 * r.to_f32()) }
+/// One step of a stand with its bench. `back` points away from the court.
+priv fn tier(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, back: bloodshot.V3, high: f32) {
+    beam(mut m, a.add(back.mul(-0.10)).add(v(0.0, -0.5 * high, 0.0)), b.add(back.mul(-0.10)).add(v(0.0, -0.5 * high, 0.0)), UP, 0.78, high)
+    beam(mut m, a.add(back.mul(0.02)).add(v(0.0, 0.395, 0.0)), b.add(back.mul(0.02)).add(v(0.0, 0.395, 0.0)), UP, 0.30, 0.04)
+    let n: u64 = 7
+    for i in 0..(n + 1) {
+        let p = a.lerp(b, 0.01 + 0.98 * i.to_f32() / n.to_f32()).add(back.mul(0.02))
+        rod(mut m, p, p.add(v(0.0, 0.39, 0.0)), 0.02)
+    }
+}
+
+/// One spectator. `joy` counts seconds since the winner landed, negative before; `feet` puts the seated ones on their feet.
+priv fn spectator(k: Crowd, mut s: bloodshot.Scene3D, spot: bloodshot.V3, face: f32, id: u32, seated: bool, t: f32, joy: f32, feet: bool, show: f32) {
+    let q = [draw_lot(id), draw_lot(id + 1u32), draw_lot(id + 2u32), draw_lot(id + 3u32), draw_lot(id + 4u32), draw_lot(id + 5u32)]
+    let sits = seated && !(feet && q[0] < 0.88)
+    let glad = ramp(0.10 + 0.35 * q[1], 0.40 + 0.45 * q[1], joy)
+    let phase = std.f32.TAU * q[2]
+    // Weight from foot to foot, a breath, and a hop once the point is won.
+    let sway = 0.022 * std.f32.sin((0.7 + 0.6 * q[3]) * t + phase)
+    let hop = if feet && !sits && q[4] > 0.45 { 0.07 * std.f32.abs(std.f32.sin((5.6 + 1.6 * q[3]) * t + phase)) } else { 0.0 }
+    let size = 0.90 + 0.14 * q[5]
+    let lean = 0.05 * std.f32.sin(0.37 * t + 2.0 * phase) + if sits { 0.05 } else { 0.0 }
+    let m = bloodshot.Transform3D.at(spot.add(v(0.0, hop, 0.0))).yaw(face + 0.34 * (q[1] - 0.5) + 0.05 * std.f32.sin(0.5 * t + phase)).pitch(lean)
+    let frame = bloodshot.Transform3D { origin: m.origin.add(m.x.mul(sway)), x: m.x.mul(size), y: m.y.add(m.x.mul(0.8 * sway)).mul(size), z: m.z.mul(size) }
+    let kind = if sits { (q[4] * SITTING.to_f32()).to_u64() % SITTING } else { SITTING + (q[4] * UPRIGHT.to_f32()).to_u64() % UPRIGHT }
+    let cloth = bloodshot.Material3D { albedo: v(0.80, 0.80, 0.80), albedo_map: k.wear[(q[3] * OUTFITS.to_f32()).to_u64() % OUTFITS], roughness: 0.75, ..bloodshot.Material3D {} }
+    s.instance(k.bodies[kind], frame, cloth)
+    // One in four claps now and then; nearly everyone does something with the arms after the point.
+    let claps = q[0] < 0.26 && std.f32.sin(0.8 * t + 3.0 * phase) > 0.1
+    let cheer = glad > 0.0 && q[2] < 0.72
+    for e in 0..2 {
+        let side: f32 = if e == 0 { -1.0 } else { 1.0 }
+        let joint = frame.compose(bloodshot.Transform3D.at(shoulder(sits, side)))
+        // Some raise one arm only.
+        let lifted = cheer && !(q[5] < 0.30 && e == 0)
+        if lifted && glad > 0.62 {
+            let wave = 0.16 * std.f32.sin((6.0 + 2.0 * q[1]) * t + phase + 0.6 * side)
+            s.instance(k.high[e], joint.pitch(-0.12 - 0.9 * (1.0 - ramp(0.62, 1.0, glad)) + wave).rotated_about(frame.z, -side * (0.10 + 0.25 * q[3])), cloth)
+        } else {
+            let beat = std.f32.sin((13.0 + 3.0 * q[3]) * t + phase)
+            let rise = if lifted { 2.0 * glad } else if claps || glad > 0.0 { 0.52 + 0.04 * beat } else if sits { 0.0 } else { 0.10 }
+            let swing = if !lifted && (claps || glad > 0.0) { side * (0.10 + 0.13 * beat) } else { 0.0 }
+            s.instance(k.bent[e], joint.pitch(-rise).yaw(swing), cloth)
+        }
+    }
+    // A phone held up at the chest, its lamp towards the court.
+    if id % 13u32 == 5u32 && show > 0.0 {
+        let p = frame.point(shoulder(sits, 1.0).add(v(-0.06, 0.16, 0.36)))
+        s.instance(k.card, bloodshot.Transform3D { origin: p, x: frame.x.mul(0.026), y: frame.y.mul(0.026), z: frame.z }, bloodshot.Material3D { emission: v(0.80, 0.92, 1.0).mul(16.0 * show), ..paint(20u8, 20u8, 22u8, 0.4) })
+    }
+}
+
+/// The stands, everybody on them, the umpire, and the low back light that draws them. `l.sweep` is their clock.
+priv fn place_crowd(k: Crowd, mut s: bloodshot.Scene3D, l: LedState) {
+    let still = bloodshot.Transform3D {}
+    s.instance(k.stands, still, paint(10u8, 10u8, 13u8, 0.8))
+    s.instance(k.chair, still, paint(26u8, 26u8, 30u8, 0.5))
+    if l.crowd <= 0.0 { return }
+    let t = l.sweep + 40.0
+    let quarter = 0.5 * std.f32.PI
+    for r in 0..3 { for i in 0..23 {
+        let id = 1000u32 + (r * 97 + i).to_u32() * 11u32
+        if draw_lot(id + 9u32) < 0.13 { continue }
+        let (z, high) = far_row(r)
+        let x = -6.3 + 0.572 * i.to_f32() + 0.12 * (draw_lot(id + 7u32) - 0.5)
+        spectator(k, mut s, at(x, high, z), 0.0, id, true, t, l.joy, l.feet, l.crowd)
+    } }
+    for e in [-1.0f32, 1.0] {
+        for r in 0..2 { for i in 0..19 {
+            let id = 5000u32 + (r * 53 + i + if e > 0.0 { 211 } else { 0 }).to_u32() * 11u32
+            if draw_lot(id + 9u32) < 0.15 { continue }
+            let (x, high) = end_row(r)
+            spectator(k, mut s, at(e * x, high, -5.45 + 0.59 * i.to_f32() + 0.12 * (draw_lot(id + 7u32) - 0.5)), -e * quarter, id, true, t, l.joy, l.feet, l.crowd)
+        } }
+        // A few stand behind, in groups.
+        for i in 0..7 {
+            let id = 9000u32 + (i + if e > 0.0 { 31 } else { 0 }).to_u32() * 11u32
+            let z = [-5.3f32, -4.6, -1.5, -0.8, 0.0, 3.6, 4.4][i]
+            spectator(k, mut s, at(e * (11.75 + 0.3 * draw_lot(id + 7u32)), 0.0, z), -e * quarter, id, false, t, l.joy, l.feet, l.crowd)
+        }
+    }
+    // The umpire sits upright, hands on the desk.
+    let chair = bloodshot.Transform3D.at(at(0.0, 0.0, -4.10)).yaw(0.06 * std.f32.sin(0.6 * t))
+    let suit = bloodshot.Material3D { albedo: v(0.8, 0.8, 0.8), albedo_map: k.wear[0], roughness: 0.7, ..bloodshot.Material3D {} }
+    s.instance(k.bodies[0], chair, suit)
+    for e in 0..2 { s.instance(k.bent[e], chair.compose(bloodshot.Transform3D.at(shoulder(true, if e == 0 { -1.0 } else { 1.0 }))).pitch(-0.42), suit) }
+    // Edge light from behind the last row, one long batten a stand.
+    let cold = v(0.30, 0.56, 1.0).mul(9.0 * l.crowd * l.show)
+    s.project(k.card, bloodshot.Spot3D { center: at(0.0, 4.4, -9.6), aim: at(0.0, 1.2, -7.1), width: 12.0, height: 0.15, inner_deg: 14.0, outer_deg: 34.0, scatter: 0.0 }.irradiance_at_aim(cold))
+    for e in [-1.0f32, 1.0] {
+        s.project(k.card, bloodshot.Spot3D { center: at(e * 12.9, 4.6, 0.0), aim: at(e * 11.3, 1.0, 0.0), width: 10.0, height: 0.15, inner_deg: 12.0, outer_deg: 22.0, scatter: 0.0 }.irradiance_at_aim(if e < 0.0 { cold } else { v(0.42, 0.62, 1.0).mul(9.0 * l.crowd * l.show) }))
+    }
+}
+
+/// Paper in the club colours, already in the air when the shot opens. `t` is its clock; nothing falls close to `eye`.
+pub fn place_confetti(k: Leds, mut s: bloodshot.Scene3D, t: f32, shutter: f32, eye: bloodshot.V3) {
+    let c = k.crowd
+    for i in 0u32..760u32 {
+        let q = [draw_lot(70000u32 + i * 7u32), draw_lot(70001u32 + i * 7u32), draw_lot(70002u32 + i * 7u32), draw_lot(70003u32 + i * 7u32), draw_lot(70004u32 + i * 7u32)]
+        let a = leaf_at(q, t)
+        let b = leaf_at(q, t + shutter)
+        // Nothing close to the lens: a piece shrinks away before it gets there.
+        let size = ramp(1.15, 1.7, a.origin.distance(eye))
+        if size <= 0.02 || a.origin.y < FLOOR + 0.02 || b.origin.y > a.origin.y { continue }
+        s.moving_instance(c.slip, a.compose(bloodshot.Transform3D {}.scaled(size, size, 1.0)), b.compose(bloodshot.Transform3D {}.scaled(size, size, 1.0)), if i % 5u32 < 2u32 { bloodshot.Material3D { emission: v(0.42, 0.48, 0.56), ..paint(236u8, 236u8, 240u8, 0.40) } } else { bloodshot.Material3D { emission: v(0.50, 0.012, 0.21), ..paint(222u8, 24u8, 128u8, 0.35) } })
+    }
+}
+priv fn leaf_at(q: [f32; 5], t: f32) -> bloodshot.Transform3D {
+    let high: f32 = 6.0
+    let fall = high * q[0] - (0.62 + 0.30 * q[1]) * t
+    let y = fall - high * std.f32.floor(fall / high)
+    let w = std.f32.TAU * q[2]
+    let x = -5.4 + 9.6 * q[3] + 0.16 * std.f32.sin(2.1 * t + w)
+    let z = -3.9 + 7.4 * q[4] + 0.16 * std.f32.cos(1.7 * t + 2.0 * w)
+    bloodshot.Transform3D.at(at(x, y, z)).yaw(w + 1.3 * t).pitch(1.2 * std.f32.sin((2.6 + 1.6 * q[1]) * t + w) + 0.6).scaled(0.020, 0.040, 1.0)
+}

@@ -1,0 +1,309 @@
+/// Hair, brows and lashes. The hair and the brows are real fibres: guides are planted on the skull, combed, gathered
+/// into locks, then spun into thin tubes. The hair is stiff, so one mesh per head is baked once and rides on the bone:
+/// a `Groom3D` would comb every guide again for each frame, which doubled the cost of a picture.
+namespace bloodshot.balle_de_match
+
+priv struct Hair { mesh: bloodshot.MeshId, cap: bloodshot.MeshId, look: bloodshot.V3, rough: f32 }
+
+/// The skull as a radius by direction, so that a combed hair never enters the head.
+priv struct Skull { r: Vec<f32> }
+priv const TURNS: u64 = 72
+priv const TIERS: u64 = 36
+priv const MIDDLE: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.055, z: 0.040 }
+priv fn skull_cell(p: bloodshot.V3) -> (f32, f32, f32) {
+    let d = p.sub(MIDDLE)
+    let r = std.f32.max(d.length(), 0.001)
+    let a = (std.f32.atan2(d.x, d.z) / std.f32.TAU + 0.5) * TURNS.to_f32()
+    let b = std.f32.acos(std.f32.clamp(d.y / r, -1.0, 1.0)) / std.f32.PI * (TIERS - 1).to_f32()
+    (r, a, b)
+}
+priv fn skull(m: bloodshot.Mesh3D) -> Skull {
+    let r = Vec.filled<f32>(TURNS * TIERS, 0.0)
+    for f in 0..(m.indices.len() / 3) {
+        let a = m.positions[m.indices[f * 3].to_u64()]
+        let b = m.positions[m.indices[f * 3 + 1].to_u64()]
+        let c = m.positions[m.indices[f * 3 + 2].to_u64()]
+        for i in 0..5 { for j in 0..(5 - i) {
+            let p = a.lerp(b, i.to_f32() / 4.0).add(c.sub(a).mul(j.to_f32() / 4.0))
+            if std.f32.abs(p.x) > 0.0725 { continue }
+            let (far, x, y) = skull_cell(p)
+            let at = ((y + 0.5).to_u64() % TIERS) * TURNS + (x + 0.5).to_u64() % TURNS
+            r[at] = std.f32.max(r[at], far)
+        } }
+    }
+    // Around the pole one direction covers many cells.
+    for y in 0..TIERS { for x in 0..TURNS {
+        let k: u64 = 1
+        while r[y * TURNS + x] == 0.0 && k < TURNS { r[y * TURNS + x] = r[y * TURNS + (x + k) % TURNS]; k += 1 }
+    } }
+    Skull { r: move r }
+}
+priv fn skull_at(s: Skull, p: bloodshot.V3) -> f32 {
+    let (_, x, y) = skull_cell(p)
+    let x0 = x.to_u64()
+    let y0 = std.num.min(y.to_u64(), TIERS - 2)
+    let u = x - x0.to_f32()
+    let w = y - y0.to_f32()
+    let row0 = mix(s.r[y0 * TURNS + x0 % TURNS], s.r[y0 * TURNS + (x0 + 1) % TURNS], u)
+    let row1 = mix(s.r[(y0 + 1) * TURNS + x0 % TURNS], s.r[(y0 + 1) * TURNS + (x0 + 1) % TURNS], u)
+    mix(row0, row1, w)
+}
+/// `p` pushed out until it clears the skull by `room`.
+priv fn clear_skull(s: Skull, p: bloodshot.V3, room: f32) -> bloodshot.V3 {
+    let d = p.sub(MIDDLE)
+    let r = std.f32.max(d.length(), 0.001)
+    let want = skull_at(s, p) + room
+    if r >= want { p } else { MIDDLE.add(d.mul(want / r)) }
+}
+
+/// One knot of a guide: its place, the two half axes of the lock around it, and the distance from the root.
+@derive(Copy)
+priv struct Knot { p: bloodshot.V3, a: bloodshot.V3, b: bloodshot.V3, run: f32 }
+/// How a guide opens into strands. `gather` pulls the tips together, `frizz` bends each strand, `wild` is the share of
+/// strays, `trim` staggers the cut.
+@derive(Copy)
+priv struct Strands { seed: u32, count: u32, radius: f32, gather: f32, frizz: f32, wild: f32, trim: f32 }
+/// Append the strands of one guide as three-sided tubes, U around and V along, as the fibre shader wants them.
+priv fn spin(mut m: bloodshot.Mesh3D, k: [Knot], s: Strands) {
+    let long = k[k.len - 1].run
+    for c in 0u32..s.count {
+        let id = s.seed.wrapping_add(c.wrapping_mul(977u32)).wrapping_mul(31u32)
+        let turn = std.f32.TAU * dice(id)
+        let far = std.f32.sqrt(dice(id + 1u32))
+        let tuft = std.f32.TAU * dice(s.seed + c / 5u32)
+        let rx = far * std.f32.cos(turn)
+        let ry = far * std.f32.sin(turn)
+        let lx = 0.55 * std.f32.cos(tuft)
+        let ly = 0.55 * std.f32.sin(tuft)
+        let stray = if dice(id + 2u32) < s.wild { 0.9f32 } else { 0.0 }
+        let phase = std.f32.TAU * dice(id + 3u32)
+        let wave = 90.0 + 90.0 * dice(id + 4u32)
+        let cut = 1.0 - s.trim * dice(id + 5u32)
+        let fat = s.radius * (0.85 + 0.45 * dice(id + 6u32))
+        let line: [bloodshot.V3; 5] = [k[0].p, k[0].p, k[0].p, k[0].p, k[0].p]
+        for i in 0..k.len {
+            let u = k[i].run / long
+            // A shorter strand stops early on its last segment.
+            let at = if i + 1 == k.len { k[i - 1].p.lerp(k[i].p, cut) } else { k[i].p }
+            let g = s.gather * step3(0.0, 0.8, u) * (1.0 - stray)
+            let x = mix(rx, lx, g) + u * ((s.frizz + 0.35 * stray) * std.f32.sin(phase + wave * k[i].run) + 0.8 * stray * rx)
+            let y = mix(ry, ly, g) + u * ((s.frizz + 0.35 * stray) * std.f32.cos(phase + 0.8 * wave * k[i].run) + 0.8 * stray * ry)
+            line[i] = at.add(k[i].a.mul(x)).add(k[i].b.mul(y))
+        }
+        let base = m.positions.len().to_u32()
+        for i in 0..k.len {
+            let next = std.num.min(i + 1, k.len - 1)
+            let prev = if i > 0 { i - 1 } else { 0 }
+            let axis = line[next].sub(line[prev]).unit()
+            let side = axis.cross(v(0.36, 0.48, 0.80)).unit()
+            let out = axis.cross(side)
+            let u = k[i].run / long
+            let r = fat * (1.0 - 0.86 * step3(0.45, 1.0, u))
+            for j in 0..4 {
+                let a = phase + std.f32.TAU * j.to_f32() / 3.0
+                let n = side.mul(std.f32.cos(a)).add(out.mul(std.f32.sin(a)))
+                m.positions.push(line[i].add(n.mul(r)))
+                m.normals.push(n)
+                m.uvs.push(bloodshot.UV3D { u: j.to_f32() / 3.0, v: k[i].run * 24.0 })
+            }
+            if i + 1 < k.len {
+                let b = base + 4u32 * i.to_u32()
+                for j in 0u32..3u32 { for t in [0u32, 1u32, 4u32, 4u32, 1u32, 5u32] { m.indices.push(b + j + t) } }
+            }
+        }
+    }
+}
+
+priv const JOINTS: u64 = 5
+@derive(Copy)
+priv struct Root { p: bloodshot.V3, n: bloodshot.V3, deep: f32, seed: u32 }
+/// Roots spread over the haired skin, `per_m2` to the square metre and thinner at the hairline.
+priv fn roots(m: bloodshot.Mesh3D, who: u8, per_m2: f32, salt: u32) -> Vec<Root> {
+    let out: Vec<Root> = []
+    let due: f32 = 0.0
+    let n = salt
+    for f in 0..(m.indices.len() / 3) {
+        let i = m.indices[f * 3].to_u64()
+        let j = m.indices[f * 3 + 1].to_u64()
+        let k = m.indices[f * 3 + 2].to_u64()
+        let a = m.positions[i]
+        let ab = m.positions[j].sub(a)
+        let ac = m.positions[k].sub(a)
+        let mid = a.add(ab.add(ac).mul(1.0 / 3.0))
+        if in_hair(mid, who) < -0.010 { continue }
+        due += 0.5 * ab.cross(ac).length() * per_m2
+        while due >= 1.0 {
+            due -= 1.0
+            n += 7u32
+            let s = std.f32.sqrt(dice(n))
+            let w = dice(n + 1u32) * s
+            let p = a.add(ab.mul(s - w)).add(ac.mul(w))
+            let deep = in_hair(p, who)
+            if dice(n + 2u32) > step3(-0.004, 0.007, deep) { continue }
+            let nrm = m.normals[i].add(m.normals[j]).add(m.normals[k]).unit()
+            out.push(Root { p, n: nrm, deep, seed: n })
+        }
+    }
+    out
+}
+/// The path of one guide hair. Ours wears a cropped top pushed forward and to the side over short sides; the other
+/// player is clipped close all over.
+priv fn combed(s: Skull, r: Root, who: u8) -> Vec<bloodshot.V3> {
+    let away = r.p.sub(v(0.006, 0.142, -0.004))
+    let flow = away.sub(r.n.mul(away.dot(r.n)))
+    let top = step3(0.080, 0.118, r.p.y)
+    let front = top * step3(0.02, 0.10, r.p.z)
+    flow = if flow.length() > 0.002 { flow.unit() } else { v(0.0, 0.0, 1.0) }
+    let d1 = dice(r.seed + 3u32) - 0.5
+    let d2 = dice(r.seed + 4u32) - 0.5
+    let d3 = dice(r.seed + 5u32) - 0.5
+    let wind = v(0.62 * front, 0.0, 0.0).add(v(0.0, 0.0, -0.45 * (1.0 - top)))
+    flow = flow.add(wind)
+    let side = r.n.cross(flow).unit()
+    let edge = step3(0.0, 0.016, r.deep)
+    let (long, lift) = if who == 1u8 {
+        let fade = mix(0.0040, 0.0170, step3(0.015, 0.092, r.p.y))
+        (mix(fade, 0.043 + 0.004 * front, top) * mix(0.62, 1.0, edge) * (1.0 + 0.45 * d1), mix(0.42, 0.62 + 0.38 * front, top) + 0.45 * d2)
+    } else {
+        (mix(0.0045, 0.0105, step3(0.01, 0.09, r.p.y)) * (1.0 + 0.3 * d1), 0.75 + 0.5 * d2)
+    }
+    let dir = r.n.mul(lift).add(flow.unit()).add(side.mul((0.5 + 0.4 * top) * d3)).unit()
+    let p = r.p.sub(r.n.mul(0.0012))
+    let out: Vec<bloodshot.V3> = [p]
+    let step = long / (JOINTS - 1).to_f32()
+    for i in 1..JOINTS {
+        p = p.add(dir.mul(step))
+        let u = i.to_f32() / (JOINTS - 1).to_f32()
+        if i > 1 { p = clear_skull(s, p, 0.0011 + 0.0035 * top * u) }
+        out.push(p)
+        // It bends over the head and a little towards the floor.
+        dir = dir.add(flow.unit().mul(0.16)).add(v(0.0, -0.17 * top, 0.0)).add(side.mul(0.22 * d2)).unit()
+    }
+    out
+}
+priv fn haircut(mut g: bloodshot.Geometry3D, man: Person, head: bloodshot.Transform3D, who: u8) -> Hair needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let o = obj("$HUMAN/base.obj")?
+    let p: Vec<bloodshot.V3> = []
+    for q in man.p { p.push(local(head, moved(man.moves[HEAD], q))) }
+    let keep = Obj { v: [], vt: o.vt.clone(), quad: [], quv: [] }
+    for f in 0..o.quad.len() {
+        let q = o.quad[f]
+        let inside = true
+        for k in 0..4 { let at = q[k].to_u64(); if at >= SKIN_VERTS || p[at].y < -0.065 || std.f32.abs(p[at].x) > 0.12 || p[at].z < -0.09 { inside = false } }
+        // The mouth and the sockets are folded inside the skull.
+        if inside { keep.quad.push(q); keep.quv.push(o.quv[f]) }
+    }
+    let scalp = piece(keep, p.view_of(), 0.0, -1i32, v(0.0, 0.0, 0.0), 1u32)
+    let ball = skull(scalp)
+    let heads = roots(scalp, who, 5200.0, 900001u32)
+    let guides = roots(scalp, who, if who == 1u8 { 50000.0 } else { 40000.0 }, 5001u32)
+    let locks: Vec<Vec<bloodshot.V3>> = []
+    for h in heads { locks.push(combed(ball, h, who)) }
+    let mane = bloodshot.Mesh3D {}
+    for r in guides {
+        let path = combed(ball, r, who)
+        let top = if who == 1u8 { step3(0.080, 0.118, r.p.y) } else { 0.0 }
+        // Tips lean on the nearest lock.
+        let best: u64 = 0
+        let near: f32 = 9.0
+        for i in 0..heads.len() { let d = heads[i].p.distance(r.p); if d < near { near = d; best = i } }
+        let knots: Vec<Knot> = []
+        // Three joints are enough for a clipped hair.
+        let skip: u64 = if top > 0.05 { 1 } else { 2 }
+        let e0 = r.n.cross(v(0.31, 0.05, 0.95)).unit()
+        let e1 = r.n.cross(e0)
+        let run: f32 = 0.0
+        let last = path[0]
+        for i in 0..JOINTS {
+            let u = i.to_f32() / (JOINTS - 1).to_f32()
+            let c = path[i]
+            if heads.len() > 0 {
+                let lean = locks[best][i].add(r.p.sub(heads[best].p).mul(1.0 - 0.62 * u))
+                c = c.lerp(lean, (0.25 + 0.55 * top) * step3(0.0, 0.8, u))
+            }
+            if i > 0 { run += c.distance(last) }
+            last = c
+            let wide = 0.0036 * (1.0 - 0.45 * top * u)
+            if i % skip != 0 { continue }
+            knots.push(Knot { p: c, a: e0.mul(wide), b: e1.mul(wide), run })
+        }
+        spin(mut mane, knots.view_of(), Strands {
+            seed: r.seed, count: if who == 1u8 { 14u32 } else { 8u32 }, radius: if who == 1u8 { 0.000085 } else { 0.000130 }
+            gather: 0.15 + 0.55 * top, frizz: 0.12, wild: 0.05 + 0.05 * top, trim: 0.6
+        })
+    }
+    // The skin under the long hair takes the colour of the roots: a parting never opens on pale scalp.
+    let cap = bloodshot.Mesh3D {}
+    for f in 0..(scalp.indices.len() / 3) {
+        let deep: f32 = 1.0
+        for i in 0..3 {
+            let p = scalp.positions[scalp.indices[f * 3 + i].to_u64()]
+            deep = std.f32.min(deep, std.f32.min(in_hair(p, who) - 0.007, p.y - 0.078))
+        }
+        if deep < 0.0 { continue }
+        let base = cap.positions.len()
+        for i in 0..3 {
+            let at = scalp.indices[f * 3 + i].to_u64()
+            cap.vertex(scalp.positions[at].add(scalp.normals[at].mul(0.0006 + 0.0010 * step3(0.105, 0.130, scalp.positions[at].y))), scalp.normals[at], 0.0, 0.0)
+        }
+        cap.triangle(base, base + 1, base + 2)
+    }
+    Hair {
+        mesh: g.add(move mane), cap: g.add(move cap)
+        look: if who == 1u8 { v(0.030, 0.0180, 0.0115) } else { v(0.014, 0.011, 0.010) }
+        rough: if who == 1u8 { 0.62 } else { 0.80 }
+    }
+}
+priv fn hair_at(mut s: bloodshot.Scene3D, h: Hair, a: bloodshot.Transform3D, b: bloodshot.Transform3D) {
+    s.moving_instance(h.cap, a, b, bloodshot.Material3D { albedo: h.look.mul(0.12), roughness: 1.0, specular_weight: 0.0 })
+    // Both heads are dull strands with their own colour. The cuticle of the fibre shader mirrors the rims in every hair: grey
+    // sparkle on the crown up close, and a grey cap that flickers when a hair is thinner than a pixel.
+    s.moving_instance(h.mesh, a, b, bloodshot.Material3D { albedo: h.look, roughness: h.rough, specular_weight: if h.rough > 0.7 { 0.3 } else { 0.035 } })
+}
+
+/// Brow hairs planted on the fitted brow card where its picture is dense. They stand up by the nose and lie out along the bone.
+priv fn brow_hairs(mut g: bloodshot.Geometry3D, card: bloodshot.Mesh3D, w: u64, h: u64, rgba: [u8]) -> bloodshot.MeshId {
+    let fringe = bloodshot.Mesh3D {}
+    let due: f32 = 0.0
+    let n: u32 = 70001u32
+    for f in 0..(card.indices.len() / 3) {
+        let i = card.indices[f * 3].to_u64()
+        let j = card.indices[f * 3 + 1].to_u64()
+        let k = card.indices[f * 3 + 2].to_u64()
+        let a = card.positions[i]
+        let ab = card.positions[j].sub(a)
+        let ac = card.positions[k].sub(a)
+        due += 0.5 * ab.cross(ac).length() * 1.9e6
+        while due >= 1.0 {
+            due -= 1.0
+            n += 7u32
+            let t = std.f32.sqrt(dice(n))
+            let q = dice(n + 1u32) * t
+            let p = a.add(ab.mul(t - q)).add(ac.mul(q))
+            let u = card.uvs[i].u * (1.0 - t) + card.uvs[j].u * (t - q) + card.uvs[k].u * q
+            let y = 1.0 - (card.uvs[i].v * (1.0 - t) + card.uvs[j].v * (t - q) + card.uvs[k].v * q)
+            let at = std.num.min((ui.clamp01(y) * h.to_f32()).to_u64(), h - 1) * w + std.num.min((ui.clamp01(u) * w.to_f32()).to_u64(), w - 1)
+            if dice(n + 2u32) > 1.25 * rgba[at * 4 + 3].to_f32() / 255.0 { continue }
+            let nrm = ab.cross(ac).unit()
+            if nrm.z < 0.0 { nrm = nrm.mul(-1.0) }
+            let out = if p.x < 0.0 { -1.0f32 } else { 1.0f32 }
+            let far = ui.clamp01((std.f32.abs(p.x) - 0.012) / 0.040)
+            let turn = mix(1.25, -0.10, step3(0.0, 0.55, far)) + 0.5 * (dice(n + 3u32) - 0.5)
+            let flat = v(out * std.f32.cos(turn), std.f32.sin(turn), 0.0)
+            flat = flat.sub(nrm.mul(flat.dot(nrm))).unit()
+            let long = mix(0.0085, 0.0065, far) * (0.7 + 0.5 * dice(n + 4u32))
+            let root = p.sub(nrm.mul(0.0010))
+            let mid = p.add(flat.mul(0.5 * long)).add(nrm.mul(0.0011))
+            let tip = p.add(flat.mul(0.95 * long)).add(v(out * 0.10, -0.06, 0.0).mul(long)).add(nrm.mul(0.0007))
+            let e0 = flat.cross(nrm).mul(0.0005)
+            let e1 = nrm.mul(0.0003)
+            let knots = [
+                Knot { p: root, a: e0, b: e1, run: 0.0 }
+                Knot { p: mid, a: e0, b: e1, run: 0.5 * long }
+                Knot { p: tip, a: e0, b: e1, run: long }
+            ]
+            spin(mut fringe, knots, Strands { seed: n, count: 2u32, radius: 0.000052, gather: 0.2, frizz: 0.10, wild: 0.04, trim: 0.4 })
+        }
+    }
+    g.add(move fringe)
+}

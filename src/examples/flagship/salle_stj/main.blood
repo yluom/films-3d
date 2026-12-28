@@ -1,0 +1,84 @@
+/// Salle STJ. One second from each of the five match cameras, with a grey stand-in where each player will be,
+/// then the table alone with the hall dimmed, the viewpoint of the club photo, and the match court from there.
+namespace bloodshot.salle_stj
+
+priv struct Tour { hall: Hall, body: bloodshot.MeshId }
+
+priv fn lens(eye: bloodshot.V3, aim: bloodshot.V3, sharp: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let focus = std.f32.max(sharp.sub(eye).dot(aim.sub(eye).unit()), 0.12)
+    bloodshot.Camera3D.photograph(eye, aim, focus, 0.024, focal, stop)
+}
+priv fn camera(shot: u64, u: f32) -> bloodshot.Camera3D {
+    if shot >= 6 { return photo_camera(0.0) }
+    match shot {
+        0 => lens(v(-0.30 - 0.12 * u, 0.40, 2.35 - 0.15 * u), v(-1.32, 0.41, -0.66), v(-1.55, 0.2, -0.7), 0.036, 5.6)
+        1 => lens(v(0.30 - 0.20 * u, 0.50, 2.75), v(0.12 - 0.08 * u, 0.16, -0.2), v(0.0, 0.1, -0.35), 0.030, 5.6)
+        2 => lens(v(-0.22 - 0.16 * u, 0.26, -0.72 + 0.10 * u), v(-2.0, 0.14, -0.98), v(-2.0, 0.1, -0.9), 0.026, 4.0)
+        3 => lens(v(0.10 + 0.12 * u, 0.95, 4.9), v(0.05 + 0.10 * u, 0.06, 0.0), v(0.0, 0.0, 0.0), 0.036, 8.0)
+        5 => lens(v(2.75 + 0.15 * u, 0.62, 2.75 - 0.15 * u), v(0.12, -0.30, 0.0), v(0.3, -0.2, 0.5), 0.032, 5.6)
+        _ => {
+            let k = bloodshot.ease_at(bloodshot.Ease.CubicInOut, u)
+            lens(v(4.7, 0.72, -2.45).lerp(v(2.9, 0.55, -2.75), k), v(0.10, 0.20, -0.05).lerp(v(-1.15, 0.72, -0.05), k), v(0.0, 0.1, 0.0), 0.042, 8.0)
+        }
+    }
+}
+
+/// A 1.8 m capsule standing on the floor.
+priv fn capsule() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.cylinder(0.21, 1.38, 40, false)
+    let ball = bloodshot.Mesh3D.sphere(0.21, 4)
+    m.push_mesh(ball, bloodshot.Transform3D.at(v(0.0, 0.69, 0.0)))
+    m.push_mesh(ball, bloodshot.Transform3D.at(v(0.0, -0.69, 0.0)))
+    m
+}
+
+impl bloodshot.Painter for Tour {
+    fn draw(r: Tour, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("salle", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v0 =>
+            let t = bloodshot.secs(sample.t_ns)
+            let shot = std.f32.clamp(std.f32.floor(t + 0.0001), 0.0, 7.0)
+            let u = std.f32.clamp(t - shot, 0.0, 1.0)
+            let n = shot.to_u64()
+            stage.scene3d.begin_shutter(camera(n, u), camera(n, std.f32.min(u + stage.shutter_s, 1.0)), trace())
+            if n >= 6 {
+                // The photo, then the same view of the match court.
+                let club = Mood { day: 1.0, hps: 1.0, court: 1.0, club: n == 6 }
+                place_set(r.hall, mut stage.scene3d, club)
+                place_lights(r.hall, mut stage.scene3d, club)
+                stage.set_cinema_grade(grade())
+                return
+            }
+            let dim: f32 = if n == 5 { 0.58 } else { 1.0 }
+            let mood = Mood { day: dim, hps: dim, court: if n == 5 { 0.7 } else { 1.0 } }
+            place_set(r.hall, mut stage.scene3d, mood)
+            place_lights(r.hall, mut stage.scene3d, mood)
+            for p in [v(-2.0, FLOOR + 0.90, -0.6), v(2.2, FLOOR + 0.90, 0.1)] {
+                if n == 5 { continue }
+                stage.scene3d.instance(r.body, bloodshot.Transform3D.at(p), paint(128u8, 128u8, 128u8, 0.55))
+            }
+            stage.set_cinema_grade(grade())
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Tour> needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let tour = Tour { hall: hall(mut g)?, body: g.add(capsule()) }
+    let seq = bloodshot.Seq.new()
+    for name in ["Service", "Jeu court", "Demarrage", "Top contre top", "Point", "Table", "Photo", "Court"] {
+        let _ = seq.beat(name)
+        seq.advance(bloodshot.sec(1.0))
+    }
+    bloodshot.Scene<Tour> {
+        title: "Salle STJ", duration_ns: bloodshot.sec(8.0), rig: move tour, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_deg: bloodshot.ShutterDeg(120u16), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+        cuts: [bloodshot.sec(1.0), bloodshot.sec(2.0), bloodshot.sec(3.0), bloodshot.sec(4.0), bloodshot.sec(5.0), bloodshot.sec(6.0), bloodshot.sec(7.0)]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("salle_stj: ${e.detail}"); 1u8 } }
+    }
+}

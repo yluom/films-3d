@@ -1,0 +1,147 @@
+/// Living skin painted into the CC0 body sheets: blood under the thin places, a shaved beard, the shadow of the hair,
+/// and a map of how wet each place is. Every zone is laid out in the head frame of rig.blood, in metres.
+namespace bloodshot.balle_de_match
+
+/// A stable random number in [0, 1) from a whole number.
+priv fn dice(n: u32) -> f32 {
+    let k = n.wrapping_mul(0x9e3779b9u32) ^ 0x5bd1e995u32
+    k = (k ^ (k >> 16u32)).wrapping_mul(0x7feb352du32)
+    k = (k ^ (k >> 15u32)).wrapping_mul(0x846ca68bu32)
+    k = k ^ (k >> 16u32)
+    (k >> 8u32).to_f32() / 16777216.0
+}
+/// Height of the hairline by angle about the head, from the middle of the forehead (0) to the nape (180).
+priv const HAIRLINE: [[f32; 2]; 13] = [
+    [0.0, 0.0900], [14.0, 0.0905], [27.0, 0.0950], [38.0, 0.0935], [50.0, 0.0780], [61.0, 0.0600], [72.0, 0.0480]
+    [79.0, 0.0200], [84.0, 0.0010], [100.0, 0.0010], [118.0, -0.0080], [140.0, -0.0330], [180.0, -0.0440]
+]
+priv fn hairline(deg: f32) -> f32 {
+    for i in 1..13 {
+        if deg <= HAIRLINE[i][0] { return mix(HAIRLINE[i - 1][1], HAIRLINE[i][1], (deg - HAIRLINE[i - 1][0]) / (HAIRLINE[i][0] - HAIRLINE[i - 1][0])) }
+    }
+    HAIRLINE[12][1]
+}
+/// How far a point of the head lies inside the hair, in metres; below 0 it is bare skin.
+priv fn in_hair(p: bloodshot.V3, who: u8) -> f32 {
+    let deg = std.f32.atan2(std.f32.abs(p.x), p.z - 0.035) * 180.0 / std.f32.PI
+    let up = if who == 1u8 { 0.0 } else { 0.004 }
+    let rise = (hairline(deg + 2.0) - hairline(deg - 2.0)) / 0.0056
+    // Not a drawn line: it wanders by two millimetres.
+    let stray = 0.0016 * std.f32.sin(410.0 * p.x + 3.0) + 0.0012 * std.f32.sin(930.0 * p.x + 700.0 * p.z)
+    let d = (p.y - hairline(deg) - up + stray) / std.f32.sqrt(1.0 + rise * rise)
+    // The ear and the bare skin around it.
+    let e = v(0.0, (p.y - 0.016) / 0.0330, (p.z - 0.025) / 0.0270)
+    let x = std.f32.abs(p.x)
+    if x > 0.0735 && p.y < 0.044 { return -0.02 }
+    if x > 0.020 && p.z > -0.004 { std.f32.min(d, (e.length() - 1.0) * 0.020) } else { d }
+}
+/// The shaved beard, 0 to 1.
+priv fn beard(p: bloodshot.V3) -> f32 {
+    let x = std.f32.abs(p.x)
+    // The upper edge climbs from the corner of the mouth to the sideburn.
+    let top = mix(-0.030, 0.006, ui.clamp01((x - 0.026) / 0.046))
+    let jaw = step3(0.006, -0.010, p.y - top) * step3(-0.112, -0.084, p.y) * step3(0.000, 0.022, p.z)
+    let lip = step3(0.030, 0.022, x) * step3(-0.0140, -0.0190, p.y) * step3(-0.050, -0.040, p.y) * step3(0.11, 0.12, p.z)
+    std.f32.max(jaw * if x < 0.028 { step3(-0.040, -0.052, p.y) } else { 1.0 }, 0.85 * lip)
+}
+/// Paint one player's sheet in place and return its finish: red is roughness, green tissue depth, blue thin tissue.
+priv fn liven(m: bloodshot.Mesh3D, skin: Skin, bind: [bloodshot.Transform3D], man: Person, who: u8, mut rgba: Vec<u8>, size: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(size * size * 4, 255u8)
+    let done = Vec.filled<bool>(size * size, false)
+    let n = size.to_u32()
+    let wide = bloodshot.fbm_tile(n / 2u32, n / 2u32, 22u32, 4u32, 11u32)
+    let fine = bloodshot.fbm_tile(n / 2u32, n / 2u32, 120u32, 3u32, 12u32)
+    let half = size / 2
+    let s = size.to_f32()
+    let knots: Vec<bloodshot.V3> = []
+    for g in 0..30 { knots.push(man.moves[POSED + g].b.origin) }
+    for f in 0..(m.indices.len() / 3) {
+        let i0 = m.indices[f * 3].to_u64()
+        let i1 = m.indices[f * 3 + 1].to_u64()
+        let i2 = m.indices[f * 3 + 2].to_u64()
+        let j = skin.joint[i0 * 4].to_u64()
+        let ax = m.uvs[i0].u * s - 0.5
+        let ay = (1.0 - m.uvs[i0].v) * s - 0.5
+        let bx = m.uvs[i1].u * s - 0.5
+        let by = (1.0 - m.uvs[i1].v) * s - 0.5
+        let cx = m.uvs[i2].u * s - 0.5
+        let cy = (1.0 - m.uvs[i2].v) * s - 0.5
+        let area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+        if std.f32.abs(area) < 0.0001 { continue }
+        let x0 = std.f32.max(std.f32.floor(std.f32.min(ax, std.f32.min(bx, cx))) - 1.0, 0.0).to_u64()
+        let y0 = std.f32.max(std.f32.floor(std.f32.min(ay, std.f32.min(by, cy))) - 1.0, 0.0).to_u64()
+        let x1 = std.num.min(std.f32.max(std.f32.max(ax, std.f32.max(bx, cx)) + 2.0, 0.0).to_u64(), size - 1)
+        let y1 = std.num.min(std.f32.max(std.f32.max(ay, std.f32.max(by, cy)) + 2.0, 0.0).to_u64(), size - 1)
+        // Reach one texel past the edge, so a seam never shows the bare sheet.
+        let slack = -1.5 * std.f32.sqrt(std.f32.abs(area)) / std.f32.abs(area)
+        for y in y0..(y1 + 1) { for x in x0..(x1 + 1) {
+            let at = y * size + x
+            if done[at] { continue }
+            let px = x.to_f32()
+            let py = y.to_f32()
+            let w1 = ((px - ax) * (cy - ay) - (cx - ax) * (py - ay)) / area
+            let w2 = ((bx - ax) * (py - ay) - (px - ax) * (by - ay)) / area
+            let w0 = 1.0 - w1 - w2
+            if w0 < slack || w1 < slack || w2 < slack { continue }
+            done[at] = true
+            let p = m.positions[i0].mul(w0).add(m.positions[i1].mul(w1)).add(m.positions[i2].mul(w2))
+            let a = wide.data[(y / 2) * half + x / 2] - 0.5
+            let b = fine.data[(y / 2) * half + x / 2] - 0.5
+            let speck = dice(at.to_u32()) - 0.5
+            // Uneven blood and pigment everywhere, down to the grain of the skin.
+            let tint = v(1.0 + 0.10 * b, 1.0 - 0.34 * a + 0.18 * b, 1.0 - 0.40 * a + 0.20 * b).mul(1.0 + 0.16 * speck)
+            let rough = 0.50 + 0.10 * b + 0.05 * speck
+            let thin: f32 = 0.0
+            if j == HEAD || j == NECK {
+                let q = local(bind[HEAD], p)
+                let h = v(std.f32.abs(q.x), q.y, q.z)
+                let old = v(rgba[at * 4].to_f32(), rgba[at * 4 + 1].to_f32(), rgba[at * 4 + 2].to_f32())
+                let nose = ui.clamp01(dot_of(q, v(0.0, -0.004, 0.146), 0.016) + 0.9 * dot_of(h, v(0.014, -0.011, 0.128), 0.010))
+                let cheek = dot_of(h, v(0.044, -0.008, 0.108), 0.025) * (0.75 + 1.6 * a)
+                let ear = step3(0.0560, 0.0690, h.x) * step3(1.25, 0.85, v(0.0, (h.y - 0.017) / 0.0265, (h.z - 0.028) / 0.0200).length())
+                let rim = ear * step3(0.0790, 0.0850, h.x)
+                let lid = dot_of(h, v(0.032, 0.029, 0.118), 0.015)
+                let chin = dot_of(q, v(0.0, -0.070, 0.125), 0.016)
+                let red = ui.clamp01(1.0 * nose + 1.0 * cheek + 0.70 * ear + 0.4 * rim + 0.30 * lid + 0.25 * chin)
+                tint = v(tint.x * (1.0 - 0.05 * red), tint.y * (1.0 - 0.34 * red), tint.z * (1.0 - 0.33 * red))
+                // The brow bone keeps the eyes in the dark: the skin of the lids answers with a lighter tone.
+                tint = tint.mul(1.0 + 0.32 * lid)
+                // Sallow forehead and temples.
+                let brow = dot_of(q, v(0.0, 0.075, 0.125), 0.040)
+                tint = v(tint.x, tint.y * (1.0 + 0.03 * brow), tint.z * (1.0 - 0.06 * brow))
+                let shave = beard(q)
+                let dots = step3(0.10, 0.42, speck)
+                let grey = shave * (0.30 + 0.42 * dots + 0.40 * a)
+                tint = v(tint.x * (1.0 - grey), tint.y * (1.0 - 0.80 * grey), tint.z * (1.0 - 0.62 * grey))
+                // The sheet is redder on the lips than anywhere on the face.
+                let mouth = step3(0.030, 0.026, h.x) * step3(-0.062, -0.056, q.y) * step3(-0.022, -0.028, q.y) * step3(0.110, 0.118, q.z)
+                let lips = mouth * step3(1.42, 1.75, old.x / std.f32.max(old.y, 1.0))
+                let crease = std.f32.sin(q.x * 5200.0 + 9.0 * b)
+                tint = tint.mul(1.0 - lips * (0.10 + 0.10 * crease - 0.35 * b)).add(v(0.0, 0.10, 0.06).mul(lips))
+                // Shaved roots of the hair under and just past the hairline.
+                let deep = in_hair(q, who)
+                let under = step3(-0.007, 0.010, deep) * (0.80 + 0.20 * dots)
+                let root = if who == 1u8 { v(0.10, 0.12, 0.15) } else { v(0.055, 0.060, 0.070) }
+                tint = v(mix(tint.x, root.x, under), mix(tint.y, root.y, under), mix(tint.z, root.z, under))
+                // Sweat: patches on the forehead and temples, beads as single wet texels.
+                let damp = ui.clamp01(brow + dot_of(h, v(0.062, 0.052, 0.080), 0.026) + 0.6 * dot_of(q, v(0.0, -0.022, 0.136), 0.010))
+                let film = damp * step3(-0.16, 0.16, a + 0.6 * b)
+                rough = rough + 0.05 * shave - 0.13 * nose - 0.08 * lips + 0.06 * cheek - 0.12 * damp - 0.16 * film + 0.25 * under
+                thin = ui.clamp01(0.6 * ear + 0.4 * nose)
+            } else if j == HAND_R || j == HAND_L {
+                let near: f32 = 0.0
+                for k in 0..30 { near = std.f32.max(near, dot_of(p, knots[k], 0.0085)) }
+                tint = v(tint.x * (1.0 - 0.05 * near), tint.y * (1.0 - 0.05 - 0.20 * near), tint.z * (1.0 - 0.06 - 0.20 * near))
+            }
+            let c = [tint.x, tint.y, tint.z]
+            for k in 0..3 {
+                let byte = rgba[at * 4 + k].to_f32() * std.f32.pow(std.f32.max(c[k], 0.0), 0.4545)
+                rgba[at * 4 + k] = std.f32.clamp(byte + 0.5, 0.0, 255.0).to_u8()
+            }
+            out[at * 4] = std.f32.clamp(rough * 255.0, 40.0, 255.0).to_u8()
+            out[at * 4 + 2] = (thin * 255.0).to_u8()
+        } }
+    }
+    for i in 0..(size * size) { if !done[i] { out[i * 4] = 128u8; out[i * 4 + 2] = 0u8 } }
+    out
+}

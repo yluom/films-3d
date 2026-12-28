@@ -1,0 +1,169 @@
+/// Balle de match. The Saint Jory gym is closed while its sodium lamps give way to LED panels; the panels turn the
+/// hall into a WTT night, and one drone flight follows the match point.
+namespace bloodshot.balle_de_match
+
+priv const MATCH_AT: f32 = 12.6 // The prologue ends here.
+priv const TOTAL_S: f32 = 24.84
+priv const PANELS_HUNG: f32 = 4.1
+priv const SOUND: str = "target/balle_de_match.wav"
+
+priv struct Court {
+    hall: bloodshot.salle_stj.Hall, leds: bloodshot.salle_stj.Leds, works: bloodshot.salle_stj.Chantier
+    props: bloodshot.balle_de_match.props.Props, spin: bloodshot.balle_de_match.props.Spin, titles: bloodshot.balle_de_match.titles.Titles
+    rally: Rally, path: Flightpath, one: Actor, two: Actor, wait1: Player, wait2: Player, card: bloodshot.MeshId
+}
+/// The rig breathes with the opening loop and the winner: a quick rise at `at_s`, then a long fall.
+priv fn swell(t: f32, at_s: f32) -> f32 {
+    let d = t - at_s
+    if d <= 0.0 { 0.0 } else { (1.0 - std.f32.exp(-d / 0.05)) * std.f32.exp(-d / 0.45) }
+}
+/// The beams widen where the lens hugs the ball or the server, and are crisp in the three wide views.
+priv fn beam_softness(t: f32) -> f32 {
+    if t >= CUT_ROOF && t < CUT_WINNER { return 1.0 }
+    if t >= bloodshot.salle_stj.JOY_IN && t < bloodshot.salle_stj.JOY_OUT { return 2.0 }
+    let near = if t < CUT_DIVE { 1.0 } else if t < 5.2 { ease((t - 4.2) / 0.9) } else if t < CUT_WIDE || (t >= CUT_JOY && t < CUT_LOGO) { 1.0 } else { 0.0 }
+    1.0 + 1.5 * near
+}
+/// Lift of the court lights in the two views from high above, where table and players are small.
+priv fn small_court(t: f32) -> f32 {
+    if t >= CUT_ROOF && t < CUT_WINNER { return 2.0 }
+    if t >= CUT_DIVE && t < 5.2 { return 1.5 - 0.5 * ease((t - 4.4) / 0.8) }
+    1.0
+}
+/// The end of the dive has our magenta shirt against the magenta wall: 0 to 1, how far wall and rims step back. The cut brings them up again.
+priv fn wall_behind(t: f32) -> f32 { if t >= CUT_SPIN { 0.0 } else { ease((t - 5.0) / 0.27) } }
+priv struct Actor { play: Player, flesh: Flesh, kit: Kit, front_red: bool }
+
+priv fn appear(a: Actor, r: Court, mut s: bloodshot.Scene3D, joy: bool, near: bool, w0: f32, w1: f32, t0: u64, t1: u64) {
+    let open = bones_at(a.play, w0)
+    let close = bones_at(a.play, w1)
+    if near && !a.front_red {
+        open = heed(open, ball_at(r.rally, w0))
+        close = heed(close, ball_at(r.rally, w1))
+    }
+    let glad = joy && a.front_red
+    flesh_in(mut s, a.flesh, open.view_of(), close.view_of(), t0, t1, eyes_on(r.rally, if a.front_red { 1u8 } else { 2u8 }, w0), if a.front_red { blink(w0) } else { 0.0 }, if a.front_red { blink(w1) } else { 0.0 }, if glad { 1.0 } else if a.front_red { 0.34 * ease((w0 - 1.80) / 0.25) } else { 0.0 }, if glad { shout(w0) } else { 0.0 }, if glad { shout(w1) } else { 0.0 })
+    dress(a.kit, moment(a.play, w0, w1, t0, t1), mut s)
+    bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(a.play, w0), racket_at(a.play, w1), a.front_red)
+}
+
+/// A player before the match, on the clock of the dark scene.
+priv fn wait_on(a: Actor, p: Player, who: u8, r: Court, mut s: bloodshot.Scene3D, u0: f32, u1: f32, t0: u64, t1: u64) {
+    let open = bones_at(p, u0)
+    let close = bones_at(p, u1)
+    flesh_at(mut s, a.flesh, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), if who == 1u8 { waiting_lids(u0) } else { 0.0 }, if who == 1u8 { waiting_lids(u1) } else { 0.0 })
+    dress(a.kit, moment(p, u0, u1, t0, t1), mut s)
+    bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(p, u0), racket_at(p, u1), a.front_red)
+}
+impl bloodshot.Painter for Court {
+    fn draw(r: Court, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("court", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v0 =>
+            let film_t = bloodshot.secs(sample.t_ns)
+            let open = film_t + 0.0005 < MATCH_AT
+            let shutter = stage.shutter_s
+            let dark = film_t >= DARK_AT && film_t < DARK_OUT
+            let mood = if dark { bloodshot.salle_stj.Mood { day: 0.0, hps: 1.0, bays: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], court: 0.0, glow: 0.0, dusk: 1.0, club: false } } else if open { bloodshot.salle_stj.prologue_mood(film_t) } else { bloodshot.salle_stj.match_mood() }
+            let t = film_t - MATCH_AT
+            if dark {
+                stage.scene3d.begin_shutter(hero_shot(film_t, film_t), hero_shot(film_t, film_t + shutter), bloodshot.Trace3D { exposure: 0.74, ..bloodshot.salle_stj.trace() })
+            } else if open {
+                stage.scene3d.begin_shutter(bloodshot.salle_stj.prologue_camera(film_t, film_t), bloodshot.salle_stj.prologue_camera(film_t, film_t + shutter), bloodshot.salle_stj.prologue_trace(film_t))
+            } else {
+                let from = if t < SERVE_OUT { serve_shot(t, t) } else { match_shot(r.path, t, t) }
+                let to = if t < SERVE_OUT { serve_shot(t, t + shutter) } else { match_shot(r.path, t, t + shutter) }
+                stage.scene3d.begin_shutter(from, to, bloodshot.salle_stj.match_trace(t))
+            }
+            bloodshot.salle_stj.place_set(r.hall, mut stage.scene3d, mood)
+            bloodshot.salle_stj.place_lights(r.hall, mut stage.scene3d, mood)
+            // The panels are hung in the dark: the old hall shows only its side lamps.
+            if film_t >= PANELS_HUNG && !dark { bloodshot.salle_stj.place_leds(r.leds, mut stage.scene3d, if open { bloodshot.salle_stj.prologue_leds(film_t) } else { bloodshot.salle_stj.LedState { accent: swell(t, 5.60) + swell(t, 7.85), key_side: if t < SERVE_OUT { 1.0 } else { -1.0 }, soft: beam_softness(t), rim: 1.0 - 0.45 * wall_behind(t), wall: 1.0 - 0.72 * wall_behind(t), near: small_court(t), neon: t < CUT_SERVE || t >= SERVE_OUT, ..bloodshot.salle_stj.match_leds(t) } }) }
+            stage.set_cinema_grade(bloodshot.salle_stj.film_grade(film_t))
+            // The close view of our player after the point: his own light, set from the lens, and the paper in the air.
+            if !open && t >= bloodshot.salle_stj.JOY_IN {
+                if t < bloodshot.salle_stj.JOY_OUT {
+                    let mid = bones_at(r.one.play, world(0.5 * (bloodshot.salle_stj.JOY_IN + bloodshot.salle_stj.JOY_OUT)))
+                    let lens = match_shot(r.path, bloodshot.salle_stj.JOY_IN, bloodshot.salle_stj.JOY_IN).eye
+                    bloodshot.salle_stj.hero_light(r.leds, mut stage.scene3d, v(mid[HEAD].origin.x, 0.42, mid[HEAD].origin.z), lens)
+                }
+                bloodshot.salle_stj.place_confetti(r.leds, mut stage.scene3d, t, shutter, match_shot(r.path, t, t).eye)
+            }
+            if dark { hero_lights(mut stage.scene3d, r.card, film_t) }
+            if open && film_t >= DARK_AT {
+                let u0 = film_t - DARK_AT
+                let u1 = u0 + shutter
+                let t9 = sample.t_ns + bloodshot.sec(shutter.to_f64())
+                wait_on(r.one, r.wait1, 1u8, r, mut stage.scene3d, u0, u1, sample.t_ns, t9)
+                wait_on(r.two, r.wait2, 2u8, r, mut stage.scene3d, u0, u1, sample.t_ns, t9)
+                bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, 0.0, 0.0, waiting_ball(u0), waiting_ball(u1))
+            }
+            if open {
+                if film_t < bloodshot.salle_stj.CUT_HPS { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d) }
+                return
+            }
+            let w0 = world(t)
+            let w1 = world(t + shutter)
+            let t1 = sample.t_ns + bloodshot.sec(shutter.to_f64())
+            appear(r.one, r, mut stage.scene3d, t >= CUT_JOY, false, w0, w1, sample.t_ns, t1)
+            appear(r.two, r, mut stage.scene3d, false, t >= CUT_COUNTER && t < CUT_ROOF, w0, w1, sample.t_ns, t1)
+            if t >= SERVE_OUT && t < CUT_WIDE { // In the wide view the head is too small for it.
+                for e in [0u64, 1] {
+                    let b = bones_at(if e == 0 { r.one.play } else { r.two.play }, w0)
+                    bloodshot.salle_stj.eye_light(r.leds, mut stage.scene3d, b[HEAD].origin)
+                    if e == 0 && wall_behind(t) > 0.0 { bloodshot.salle_stj.shirt_light(r.leds, mut stage.scene3d, b[HEAD].origin, wall_behind(t)) }
+                }
+            }
+            bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, w0, w1, ball_at(r.rally, w0), ball_at(r.rally, w1))
+            bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t)
+        }
+    }
+}
+
+priv fn at(film_s: f32) -> u64 { bloodshot.sec(film_s.to_f64()) }
+priv fn film() -> bloodshot.Scene<Court> needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let rally = play()
+    let b = Build {}
+    let left = act(rally.events.view_of(), rally, 1u8, b)
+    let right = act(rally.events.view_of(), rally, 2u8, b)
+    bloodshot.write_wav_i16(SOUND, soundtrack(rally, left, right, MATCH_AT))?
+    let pores = pore_map(mut g)?
+    let wait1 = waiting(1u8, b, bones_at(left, 0.0).view_of())
+    let wait2 = waiting(2u8, b, bones_at(right, 0.0).view_of())
+    let one = Actor { flesh: flesh(mut g, b, 1u8, pores)?, kit: tailor(mut g, b, 1u8)?, play: move left, front_red: true }
+    let two = Actor { flesh: flesh(mut g, b, 2u8, pores)?, kit: tailor(mut g, b, 2u8)?, play: move right, front_red: false }
+    let path = drone(rally)
+    let court = Court {
+        hall: bloodshot.salle_stj.hall(mut g)?, leds: bloodshot.salle_stj.leds(mut g), works: bloodshot.salle_stj.chantier(mut g)?
+        props: bloodshot.balle_de_match.props.make_props(mut g)?, spin: bloodshot.balle_de_match.props.make_spin(rally.turn.view_of(), SERVE_W, DT, 0.26)
+        titles: bloodshot.balle_de_match.titles.make_titles()
+        path: move path, rally: move rally, one: move one, two: move two, wait1: move wait1, wait2: move wait2, card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let cuts: Vec<u64> = [at(bloodshot.salle_stj.CUT_HPS), at(bloodshot.salle_stj.CUT_HERO), at(bloodshot.salle_stj.CUT_BACK), at(bloodshot.salle_stj.CUT_SHOW), at(MATCH_AT), at(MATCH_AT + CUT_SERVE), at(MATCH_AT + SERVE_OUT), at(MATCH_AT + CUT_DIVE), at(MATCH_AT + CUT_SPIN), at(MATCH_AT + CUT_COUNTER), at(MATCH_AT + CUT_ROOF), at(MATCH_AT + CUT_WINNER), at(MATCH_AT + CUT_WIDE), at(MATCH_AT + CUT_JOY), at(MATCH_AT + CUT_LOGO)]
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Gymnase ferme")
+    seq.seek(cuts[0])
+    let _ = seq.beat("Extinction")
+    seq.seek(at(bloodshot.salle_stj.CUT_LED))
+    let _ = seq.beat("Panneaux LED")
+    seq.seek(at(bloodshot.salle_stj.CUT_SHOW))
+    let _ = seq.beat("Show")
+    seq.seek(at(MATCH_AT))
+    let _ = seq.beat("Service")
+    seq.seek(at(MATCH_AT + CHASE_AT))
+    let _ = seq.beat("Suivi de balle")
+    seq.seek(at(MATCH_AT + 7.85))
+    let _ = seq.beat("Point")
+    seq.seek(at(TOTAL_S))
+    bloodshot.Scene<Court> {
+        title: "Balle de match", duration_ns: at(TOTAL_S), rig: move court, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_deg: bloodshot.ShutterDeg(180u16), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: [bloodshot.AudioClip.single(SOUND)], cuts: move cuts
+        images: bloodshot.balle_de_match.titles.title_images(), fonts: bloodshot.balle_de_match.titles.title_fonts()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("Balle de match: ${e.detail}"); 1u8 } }
+    }
+}

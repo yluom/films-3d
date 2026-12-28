@@ -1,0 +1,350 @@
+/// The show table, copied from a reference photo: satin top, here in graphite with white lines, a lit rim, black apron, a tent-shaped
+/// base with lit edges, and glowing wing-shaped plates. The sizes under the top were measured on that photo.
+/// The game measures are exact: 2.74 by 1.525 m, top at y = 0, net 15.25 cm high and 1.83 m long.
+namespace bloodshot.salle_stj
+
+priv const APRON: f32 = 0.084
+priv const CUT: f32 = 0.022 // Bevel of the vertical corners.
+priv const TENT_X: f32 = 0.8855 // Half length and half width of the tent on the floor.
+priv const TENT_Z: f32 = 0.5958
+priv const RIDGE: f32 = -0.236
+priv const PLATE_Z: f32 = 0.45 // The lit face of a plate.
+priv const PLATE: f32 = 0.05
+
+priv struct ShowKit {
+    top: bloodshot.MeshId, centre: bloodshot.MeshId, black: bloodshot.MeshId, bevel: bloodshot.MeshId, slope: bloodshot.MeshId, rim: bloodshot.MeshId, lines: bloodshot.MeshId
+    band: bloodshot.MeshId, gap: bloodshot.MeshId, wings: bloodshot.MeshId, heart: bloodshot.MeshId, edges: bloodshot.MeshId
+    names: bloodshot.MeshId, marks: bloodshot.MeshId, sign: bloodshot.MeshId, cords: bloodshot.MeshId, tape: bloodshot.MeshId, veil: bloodshot.Map3D
+    name: bloodshot.Map3D, name_cut: bloodshot.Map3D, mark: bloodshot.Map3D, mark_cut: bloodshot.Map3D
+    print: bloodshot.Map3D, print_cut: bloodshot.Map3D
+    wing_fade: bloodshot.Map3D, heart_fade: bloodshot.Map3D, band_fade: bloodshot.Map3D, gap_fade: bloodshot.Map3D
+}
+
+/// A flat four-sided face turned towards `n`, whatever the order of its corners.
+priv fn face(mut m: bloodshot.Mesh3D, c: [bloodshot.V3; 4], k: [bloodshot.UV3D; 4], n: bloodshot.V3) {
+    let turn = c[2].sub(c[0]).cross(c[3].sub(c[1]))
+    if turn.dot(n) >= 0.0 { m.push_quad_uv(c, k, turn) } else { m.push_quad_uv([c[3], c[2], c[1], c[0]], [k[3], k[2], k[1], k[0]], turn.mul(-1.0)) }
+}
+priv fn whole() -> [bloodshot.UV3D; 4] { [uv(0.0, 0.0), uv(1.0, 0.0), uv(1.0, 1.0), uv(0.0, 1.0)] }
+
+/// Corner `i` of the outline of the top, drawn in by `inset`.
+priv fn corner(i: u64, inset: f32, y: f32) -> bloodshot.V3 {
+    let x = LONG - inset
+    let z = WIDE - inset
+    let c = CUT - 0.586 * inset
+    match i % 8 {
+        0 => v(x, y, z - c)
+        1 => v(x, y, -z + c)
+        2 => v(x - c, y, -z)
+        3 => v(-x + c, y, -z)
+        4 => v(-x, y, -z + c)
+        5 => v(-x, y, z - c)
+        6 => v(-x + c, y, z)
+        _ => v(x - c, y, z)
+    }
+}
+/// The whole outline as a flat plate.
+priv fn plate(mut m: bloodshot.Mesh3D, inset: f32, y: f32, n: bloodshot.V3) {
+    let k = whole()
+    face(mut m, [corner(7, inset, y), corner(2, inset, y), corner(3, inset, y), corner(6, inset, y)], k, n)
+    face(mut m, [corner(7, inset, y), corner(0, inset, y), corner(1, inset, y), corner(2, inset, y)], k, n)
+    face(mut m, [corner(3, inset, y), corner(4, inset, y), corner(5, inset, y), corner(6, inset, y)], k, n)
+}
+/// A strip that follows the outline between two insets and two heights.
+priv fn hem(mut m: bloodshot.Mesh3D, a: f32, ya: f32, b: f32, yb: f32) {
+    for i in 0..8u64 {
+        let p = corner(i, a, ya)
+        let q = corner(i + 1, a, ya)
+        let out = v(p.x + q.x, 0.0, p.z + q.z)
+        let n = v(if i % 4 == 2 { 0.0 } else { out.x }, 0.4, if i % 4 == 0 { 0.0 } else { out.z })
+        face(mut m, [p, q, corner(i + 1, b, yb), corner(i, b, yb)], whole(), n)
+    }
+}
+
+/// A corner of a cut plate, rounded over the length `r`.
+@derive(Copy)
+priv struct Cut { x: f32, y: f32, r: f32 }
+
+priv fn outline(c: [Cut]) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for i in 0..c.len {
+        let p = c[i]
+        if p.r <= 0.0 { out.push(bloodshot.pt2(p.x, p.y)); continue }
+        let o = v(p.x, p.y, 0.0)
+        let before = c[(i + c.len - 1) % c.len]
+        let after = c[(i + 1) % c.len]
+        let a = o.add(v(before.x, before.y, 0.0).sub(o).unit().mul(p.r))
+        let b = o.add(v(after.x, after.y, 0.0).sub(o).unit().mul(p.r))
+        for j in 0..9 {
+            let t = j.to_f32() / 8.0
+            let q = a.lerp(o, t).lerp(o.lerp(b, t), t)
+            out.push(bloodshot.pt2(q.x, q.y))
+        }
+    }
+    out
+}
+
+/// Cuts a plate out of `c`. Both broad faces go to `lit`, the thin sides to `side`. The picture on the lit faces
+/// runs once over the plate from the tent to the apron.
+priv fn cut_plate(mut lit: bloodshot.Mesh3D, mut side: bloodshot.Mesh3D, c: [Cut], turn: f32, shift: f32, z: f32) {
+    let m = bloodshot.Mesh3D.extrude_polygon(outline(c), [], bloodshot.ExtrudeOptions { depth: PLATE })
+    let i: u64 = 0
+    while i + 2 < m.indices.len() {
+        let n = m.normals[m.indices[i].to_u64()]
+        let broad = std.f32.abs(n.z) > 0.9
+        // Turning a plate round the vertical axis keeps its faces the right way out.
+        let base = if broad { lit.positions.len() } else { side.positions.len() }
+        for j in 0..3u64 {
+            let at = m.indices[i + j].to_u64()
+            let p = m.positions[at]
+            let q = m.normals[at]
+            let place = v(turn * p.x + shift, p.y, turn * p.z + z)
+            let k = uv(0.5 + p.x / 2.6, (p.y + 0.63) / 0.55)
+            if broad { lit.vertex(place, v(turn * q.x, q.y, turn * q.z), k.u, k.v) } else { side.vertex(place, v(turn * q.x, q.y, turn * q.z), k.u, k.v) }
+        }
+        if broad { lit.triangle(base, base + 1, base + 2) } else { side.triangle(base, base + 1, base + 2) }
+        i += 3
+    }
+}
+
+/// The four wings and the two middle plates that ride over the ridge.
+priv fn plates(mut wings: bloodshot.Mesh3D, mut heart: bloodshot.Mesh3D, mut edges: bloodshot.Mesh3D) {
+    let top = -APRON + 0.004
+    let wing = [
+        Cut { x: 0.476, y: -0.530, r: 0.0 }, Cut { x: 0.644, y: -0.631, r: 0.003 }, Cut { x: 0.898, y: -0.318, r: 0.045 }
+        Cut { x: 1.012, y: -0.390, r: 0.026 }, Cut { x: 1.237, y: top, r: 0.0 }, Cut { x: 0.655, y: top, r: 0.0 }
+        Cut { x: 0.632, y: -0.255, r: 0.012 }, Cut { x: 0.695, y: -0.262, r: 0.012 }
+    ]
+    let rider = [
+        Cut { x: 0.0, y: RIDGE - 0.004, r: 0.0 }, Cut { x: 0.252, y: -0.389, r: 0.008 }, Cut { x: 0.478, y: top, r: 0.0 }
+        Cut { x: -0.478, y: top, r: 0.0 }, Cut { x: -0.252, y: -0.389, r: 0.008 }
+    ]
+    for e in [-1.0f32, 1.0] {
+        let z = e * PLATE_Z - 0.5 * PLATE
+        cut_plate(mut wings, mut edges, wing, 1.0, 0.0, z)
+        cut_plate(mut wings, mut edges, wing, -1.0, -0.03, z)
+        cut_plate(mut heart, mut edges, rider, e, 0.0, e * (PLATE_Z - 0.5 * PLATE))
+    }
+}
+
+/// A point of the long side of the tent on side `e`. Both sides are the same, turned by half a turn.
+priv fn flank(x: f32, y: f32, e: f32, deep: f32) -> bloodshot.V3 { v(e * x, y, e * (TENT_Z - deep)) }
+
+/// Where a point of the long side sits on the picture of its light.
+priv fn shade(x: f32, y: f32) -> bloodshot.UV3D { uv(0.5 + 0.5 * x / TENT_X, (y - FLOOR) / (RIDGE - FLOOR)) }
+/// A point just above the slope on side `e`, `t` of the way from the floor to the ridge.
+priv fn rise(e: f32, t: f32, z: f32) -> bloodshot.V3 {
+    v(e * TENT_X * (1.0 - t), FLOOR + (RIDGE - FLOOR) * t, z).add(v(e * (RIDGE - FLOOR), TENT_X, 0.0).unit().mul(0.0008))
+}
+
+priv fn tent(mut slope: bloodshot.Mesh3D, mut lines: bloodshot.Mesh3D, mut band: bloodshot.Mesh3D, mut gap: bloodshot.Mesh3D) {
+    let k = whole()
+    let deep: f32 = 0.012
+    // The corners of the recessed panel, as they are in the photo.
+    let tip = v(-0.022, -0.313, 0.0)
+    let left = v(-0.752, FLOOR, 0.0)
+    let right = v(0.687, FLOOR, 0.0)
+    for e in [-1.0f32, 1.0] {
+        let n = v(0.0, 0.0, e)
+        face(mut slope, [flank(left.x, left.y, e, deep), flank(right.x, right.y, e, deep), flank(tip.x, tip.y, e, deep), flank(tip.x, tip.y, e, deep).lerp(flank(left.x, left.y, e, deep), 0.5)], k, n)
+        for p in [left, right] {
+            let foot = if p.x < 0.0 { -TENT_X } else { TENT_X }
+            face(mut band, [flank(p.x, p.y, e, 0.0), flank(foot, FLOOR, e, 0.0), flank(0.0, RIDGE, e, 0.0), flank(tip.x, tip.y, e, 0.0)]
+                [shade(p.x, p.y), shade(foot, FLOOR), shade(0.0, RIDGE), shade(tip.x, tip.y)], n)
+            face(mut slope, [flank(p.x, p.y, e, 0.0), flank(tip.x, tip.y, e, 0.0), flank(tip.x, tip.y, e, deep), flank(p.x, p.y, e, deep)], k, v(if p.x < 0.0 { e } else { -e }, -1.0, 0.0))
+        }
+        face(mut gap, [flank(0.10, FLOOR + 0.002, e, deep - 0.002), flank(0.684, FLOOR + 0.002, e, deep - 0.002), flank(0.652, FLOOR + 0.022, e, deep - 0.002), flank(0.10, FLOOR + 0.022, e, deep - 0.002)], k, n)
+        // The slope towards the player, with its lit edges.
+        let up = v(e * (RIDGE - FLOOR), TENT_X, 0.0).unit()
+        face(mut slope, [v(e * TENT_X, FLOOR, -TENT_Z), v(e * TENT_X, FLOOR, TENT_Z), v(0.0, RIDGE, TENT_Z), v(0.0, RIDGE, -TENT_Z)], k, up)
+        face(mut lines, [rise(e, 0.0, -TENT_Z), rise(e, 0.0, TENT_Z), rise(e, 0.018, TENT_Z), rise(e, 0.018, -TENT_Z)], k, up)
+        for c in [-1.0f32, 1.0] {
+            face(mut lines, [rise(e, 0.018, c * TENT_Z), rise(e, 1.0, c * TENT_Z), rise(e, 1.0, c * (TENT_Z - 0.006)), rise(e, 0.018, c * (TENT_Z - 0.006))], k, up)
+        }
+    }
+}
+
+/// A block of the net clamp on side `e`, from `z0` to `z1` away from the middle.
+priv fn bar(mut m: bloodshot.Mesh3D, e: f32, x: f32, y0: f32, y1: f32, z0: f32, z1: f32) {
+    m.push_beveled_aabb(v(-x, y0, std.f32.min(e * z0, e * z1)), v(x, y1, std.f32.max(e * z0, e * z1)), 0.002, 2)
+}
+priv fn show_posts(mut m: bloodshot.Mesh3D, mut lines: bloodshot.Mesh3D) {
+    for e in [-1.0f32, 1.0] {
+        bar(mut m, e, 0.008, -0.055, 0.159, 0.898, 0.930)
+        bar(mut m, e, 0.020, -0.064, 0.006, 0.764, 0.932)
+        bar(mut m, e, 0.030, 0.0005, 0.012, 0.690, 0.790)
+        rod(mut m, v(0.010, NET, e * 0.936), v(0.012, -0.105, e * 0.938), 0.0012)
+        for i in 0..4 {
+            // The slots of the clamp let the light through.
+            let z = e * (0.785 + 0.026 * i.to_f32())
+            for s in [-1.0f32, 1.0] { beam(mut lines, v(s * 0.0202, -0.052, z), v(s * 0.0202, -0.044, z + 0.008), v(s, 0.0, 0.0), 0.0025, 0.001) }
+        }
+    }
+}
+
+/// The net as a dark veil of even coverage. Threads of 0.8 mm every 8 mm are thinner than a pixel here, and moving past the
+/// lens they beat against the pixel grid; what a broadcast lens records of a net is its shade.
+priv fn show_cords() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..24 {
+        let a = -0.898 + 1.796 * i.to_f32() / 24.0
+        let b = -0.898 + 1.796 * (i + 1).to_f32() / 24.0
+        m.push_quad([v(0.0, 0.001, a), v(0.0, 0.001, b), v(0.0, NET - 0.012 + sag(b), b), v(0.0, NET - 0.012 + sag(a), a)], uv(0.0, 0.0), uv(1.0, 1.0))
+    }
+    m
+}
+/// One even opacity.
+priv fn veil(mut g: bloodshot.Geometry3D, share: f32) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let c = (255.0 * share).to_u8()
+    let px: Vec<u8> = []
+    for _ in 0..16 { for q in [c, c, c, 255u8] { px.push(q) } }
+    g.image(4u32, 4u32, px.view_of())?
+}
+
+/// One print that stands upright on a face looking towards `n`.
+priv fn stamp(mut m: bloodshot.Mesh3D, mid: bloodshot.V3, wide: f32, high: f32, n: bloodshot.V3) {
+    let r = v(n.z, 0.0, -n.x).mul(0.5 * wide)
+    let u = v(0.0, 0.5 * high, 0.0)
+    let o = mid.add(n.mul(0.0007))
+    m.push_quad_uv([o.sub(r).sub(u), o.add(r).sub(u), o.add(r).add(u), o.sub(r).add(u)], whole(), n)
+}
+/// The names are where the maker's name is in the photo.
+priv fn apron_names() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for e in [-1.0f32, 1.0] {
+        for x in [-1.123f32, 1.090] { stamp(mut m, v(e * x, -0.0585, e * WIDE), 0.42, 0.050, v(0.0, 0.0, e)) }
+        stamp(mut m, v(e * LONG, -0.0585, e * -0.482), 0.42, 0.050, v(e, 0.0, 0.0))
+        for s in [-1.0f32, 1.0] { stamp(mut m, v(s * 0.0202, -0.012, e * 0.832), 0.135, 0.021, v(s, 0.0, 0.0)) }
+    }
+    m
+}
+priv fn apron_marks() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for e in [-1.0f32, 1.0] {
+        stamp(mut m, v(e * 0.14, -0.056, e * WIDE), 0.054, 0.054, v(0.0, 0.0, e))
+        stamp(mut m, v(e * -0.887, -0.056, e * WIDE), 0.040, 0.030, v(0.0, 0.0, e))
+    }
+    m
+}
+priv fn sign() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for e in [-1.0f32, 1.0] { stamp(mut m, v(e * -0.02, -0.555, e * (TENT_Z - 0.012)), 0.62, 0.32, v(0.0, 0.0, e)) }
+    m
+}
+
+/// How the light falls off over the lit parts. The first row is the top.
+@derive(Copy)
+priv enum Lit { Wing, Heart, Band, Gap }
+@derive(Copy)
+priv struct Fade { size: u32, part: Lit }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for Fade {
+    fn eval(kernel: Fade, x: u32, y: u32) -> bloodshot.Rgba2D {
+        let u = (x.to_f32() + 0.5) / kernel.size.to_f32()
+        let w = 1.0 - (y.to_f32() + 0.5) / kernel.size.to_f32()
+        let pink = v(1.0, 0.0, 0.98)
+        let violet = v(0.36, 0.02, 0.95)
+        let c = match kernel.part {
+            .Wing => pink.lerp(v(0.72, 0.02, 0.92), 1.0 - ramp(0.0, 0.42, w))
+            .Heart => violet.lerp(pink, ramp(0.60, 0.70, std.f32.max(u, 1.0 - u))).mul(0.10 + 0.55 * ramp(0.50, 0.68, std.f32.max(u, 1.0 - u)))
+            .Band => pink.lerp(v(0.80, 0.0, 0.90), 0.6).mul((0.42 + 0.58 * ramp(0.75, 0.0, w)) * (0.62 + 0.38 * ramp(0.42, 0.62, u)))
+            .Gap => violet.lerp(pink, ramp(0.05, 0.35, u)).mul(ramp(0.0, 0.25, u))
+        }
+        bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: 1.0 }
+    }
+}
+
+priv fn picture_map(mut g: bloodshot.Geometry3D, name: str) -> bloodshot.Map3D needs { std.sys.Fs } fails { bloodshot.Error } {
+    g.encoded_image(picture(name)?.view_of())?.clamp()
+}
+priv fn fade_map(mut g: bloodshot.Geometry3D, part: Lit) -> bloodshot.Map3D needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    bloodshot.Color2D.bake_par(128u32, 128u32, Fade { size: 128u32, part }).upload_srgb(mut g)?.clamp()
+}
+
+priv fn show_kit(mut g: bloodshot.Geometry3D) -> ShowKit needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
+    let top = bloodshot.Mesh3D {}
+    let black = bloodshot.Mesh3D {}
+    let slope = bloodshot.Mesh3D {}
+    let bevel = bloodshot.Mesh3D {}
+    let centre = bloodshot.Mesh3D {}
+    let rim = bloodshot.Mesh3D {}
+    let lines = bloodshot.Mesh3D {}
+    let band = bloodshot.Mesh3D {}
+    let gap = bloodshot.Mesh3D {}
+    let wings = bloodshot.Mesh3D {}
+    let heart = bloodshot.Mesh3D {}
+    let edges = bloodshot.Mesh3D {}
+    plate(mut top, 0.010, 0.0, UP)
+    plate(mut black, 0.0, -APRON, v(0.0, -1.0, 0.0))
+    hem(mut black, 0.0, -APRON, 0.0, -0.005)
+    for i in [1u64, 3, 5, 7] {
+        // The vertical corners catch the light.
+        let n = corner(i, 0.0, 0.0).add(corner(i + 1, 0.0, 0.0)).unit().mul(0.0005)
+        face(mut bevel, [corner(i, 0.0, -APRON).add(n), corner(i + 1, 0.0, -APRON).add(n), corner(i + 1, 0.0, -0.005).add(n), corner(i, 0.0, -0.005).add(n)], whole(), n)
+    }
+    hem(mut rim, 0.0, -0.005, 0.003, 0.0004)
+    hem(mut rim, 0.003, 0.0004, 0.005, 0.0004)
+    // The white lines of play, 2 cm at the edge and 3 mm in the middle.
+    hem(mut centre, 0.005, 0.0004, 0.023, 0.0004)
+    flat(mut centre, v(-LONG + 0.012, 0.0003, 0.0), v(LONG - 0.012, 0.0003, 0.0), 0.003)
+    tent(mut slope, mut lines, mut band, mut gap)
+    plates(mut wings, mut heart, mut edges)
+    show_posts(mut black, mut lines)
+    ShowKit {
+        veil: veil(mut g, 0.19)?
+        name: picture_map(mut g, "table_nom")?, name_cut: picture_map(mut g, "table_nom_masque")?, mark: picture_map(mut g, "table_marque")?, mark_cut: picture_map(mut g, "table_marque_masque")?
+        print: picture_map(mut g, "table_panneau")?, print_cut: picture_map(mut g, "table_panneau_masque")?
+        wing_fade: fade_map(mut g, .Wing)?, heart_fade: fade_map(mut g, .Heart)?, band_fade: fade_map(mut g, .Band)?, gap_fade: fade_map(mut g, .Gap)?
+        top: g.add(move top), centre: g.add(move centre), black: g.add(move black), bevel: g.add(move bevel), slope: g.add(move slope), rim: g.add(move rim), lines: g.add(move lines)
+        band: g.add(move band), gap: g.add(move gap), wings: g.add(move wings), heart: g.add(move heart), edges: g.add(move edges)
+        names: g.add(apron_names()), marks: g.add(apron_marks()), sign: g.add(sign()), cords: g.add(show_cords()), tape: g.add(table_tape())
+    }
+}
+
+/// A print cut out of its black ground, lifted a little as a backlit sign is.
+priv fn decal(picture: bloodshot.Map3D, cut: bloodshot.Map3D, light: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), albedo_map: picture, emission: v(light, light, light), emissive_map: picture, alpha_map: cut, roughness: 0.4, ..bloodshot.Material3D {} }
+}
+priv fn lit_part(fade: bloodshot.Map3D, power: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D { emission: v(power, power, power), emissive_map: fade, ..paint(24u8, 2u8, 26u8, 0.55) }
+}
+
+/// `glow` drives everything on the table that gives off light.
+priv fn place_show_table(mut s: bloodshot.Scene3D, k: ShowKit, glow: f32) {
+    let still = bloodshot.Transform3D {}
+    let on = std.f32.max(glow, 0.0)
+    s.instance(k.top, still, bloodshot.Material3D { specular_weight: 0.28, ..paint(36u8, 39u8, 46u8, 0.46) })
+    s.instance(k.centre, still, paint(208u8, 212u8, 216u8, 0.42))
+    s.instance(k.black, still, bloodshot.Material3D { clearcoat: 0.15, coat_roughness: 0.3, ..paint(50u8, 50u8, 56u8, 0.45) })
+    s.instance(k.slope, still, bloodshot.Material3D { clearcoat: 0.25, coat_roughness: 0.3, ..paint(30u8, 22u8, 40u8, 0.42) })
+    s.instance(k.bevel, still, paint(84u8, 84u8, 90u8, 0.4))
+    s.instance(k.edges, still, paint(70u8, 22u8, 96u8, 0.4))
+    s.instance(k.rim, still, bloodshot.Material3D { emission: v(0.85, 0.36, 0.85).mul(on), ..paint(235u8, 200u8, 235u8, 0.4) })
+    s.instance(k.lines, still, bloodshot.Material3D { emission: v(1.5, 0.06, 1.4).mul(on), ..paint(220u8, 60u8, 220u8, 0.4) })
+    s.instance(k.band, still, lit_part(k.band_fade, 0.50 * on))
+    s.instance(k.gap, still, lit_part(k.gap_fade, 1.4 * on))
+    s.instance(k.wings, still, lit_part(k.wing_fade, 0.95 * on))
+    s.instance(k.heart, still, lit_part(k.heart_fade, 0.55 * on))
+    s.instance(k.names, still, decal(k.name, k.name_cut, 1.3 * on))
+    s.instance(k.marks, still, decal(k.mark, k.mark_cut, 0.6 * on))
+    s.instance(k.sign, still, decal(k.print, k.print_cut, 0.75 * on))
+    s.instance(k.cords, still, bloodshot.Material3D { alpha_map: k.veil, ..paint(12u8, 12u8, 14u8, 0.7) })
+    s.instance(k.tape, still, bloodshot.Material3D { emission: v(0.85, 0.22, 0.80).mul(on), ..paint(235u8, 120u8, 225u8, 0.7) })
+}
+
+/// Violet-magenta wash on the floor. The lamps are low and face down, so the pool stays near
+/// the base, as in the photo, and nothing above the table turns pink.
+priv fn show_table_lights(mut s: bloodshot.Scene3D, card: bloodshot.MeshId, glow: f32) {
+    if glow <= 0.0 { return }
+    let hue = v(0.72, 0.0, 0.95).mul(glow)
+    let y = FLOOR + 0.34
+    for e in [-1.0f32, 1.0] {
+        s.push_area_light(card, bloodshot.AreaLight {
+            position: v(0.0, y, e * 0.86), target: v(0.0, FLOOR, e * 0.90), up: v(1.0, 0.0, 0.0), width: 0.12, height: 1.9
+            flux: hue.mul(155.0), specular_scale: 0.0, one_sided: true, cast_shadow: false
+        })
+        s.push_area_light(card, bloodshot.AreaLight {
+            position: v(e * 1.09, y, 0.0), target: v(e * 1.14, FLOOR, 0.0), up: v(0.0, 0.0, 1.0), width: 0.25, height: 1.0
+            flux: hue.mul(120.0), specular_scale: 0.0, one_sided: true, cast_shadow: false
+        })
+    }
+}

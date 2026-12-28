@@ -1,0 +1,740 @@
+/// The racket and the ball: meshes, painted maps, and the calls that place them over a shutter.
+/// Racket frame: blade centre at the origin, handle toward -Y, forehand face +Z, half thickness 6.6 mm.
+/// Outlines measured on a photo: tip at y = +78.5 mm, blade 149 mm wide, rubber cut at -76.5, butt at -178.5.
+namespace bloodshot.balle_de_match.props
+
+/// Radius of the ball in the picture, metres. Same value as `DRAWN` in the rally.
+pub const BALL_R: f32 = 0.027
+/// Width in metres covered by one repeat of the maps on the faces.
+priv const SPREAD: f32 = 0.2
+/// Tip of the blade; the measured outline counts down from here.
+priv const TIP: f32 = 0.0785
+priv const CUT: f32 = -0.0765
+/// Half thickness of the bare blade.
+priv const WOOD: f32 = 0.0031
+priv const GRIP_TOP: f32 = -0.0766
+priv const GRIP_END: f32 = -0.1785
+priv const MARK_FILE: str = "assets/club/logo-mark-cut.png"
+priv const WORD_FILE: str = "assets/club/logo-word-cut.png"
+
+/// Everything `racket` and `ball` need, built once with the film.
+pub struct Props {
+    pub caps: bloodshot.MeshId, pub ply: bloodshot.MeshId, pub tape: bloodshot.MeshId, pub sponge: bloodshot.MeshId
+    pub sheet: bloodshot.MeshId, pub grip: bloodshot.MeshId, pub badge: bloodshot.MeshId, pub ball: bloodshot.MeshId
+    pub wood_map: bloodshot.Map3D, pub ply_map: bloodshot.Map3D, pub tape_map: bloodshot.Map3D, pub pore_map: bloodshot.Map3D
+    pub red_map: bloodshot.Map3D, pub black_map: bloodshot.Map3D, pub sheet_rough: bloodshot.Map3D, pub sheet_relief: bloodshot.Map3D
+    pub grip_map: bloodshot.Map3D, pub grip_relief: bloodshot.Map3D, pub badge_map: bloodshot.Map3D
+    pub ball_map: bloodshot.Map3D, pub ball_plain: bloodshot.Map3D, pub ball_rough: bloodshot.Map3D, pub ball_relief: bloodshot.Map3D
+}
+
+/// A repeatable number in 0..1 from two indices.
+priv fn chance(i: f32, k: f32) -> f32 {
+    let x = std.f32.sin(i * 12.9898 + k * 78.233) * 4375.85
+    x - std.f32.floor(x)
+}
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * ui.clamp01(u) }
+priv fn step_up(a: f32, b: f32, x: f32) -> f32 {
+    let u = ui.clamp01((x - a) / (b - a))
+    u * u * (3.0 - 2.0 * u)
+}
+priv fn noise(f: bloodshot.Field2D, u: f32, w: f32) -> f32 { f.sample(u, w, .Repeat, .Bilinear) }
+priv fn ink(c: bloodshot.V3) -> bloodshot.Rgba2D { bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: 1.0 } }
+
+// ---- Outlines ----
+
+/// Square of the half width of the blade, mm2, every 6.5 mm from the tip: a uniform cubic B-spline.
+/// The square stays smooth at the tip, where the half width itself is vertical.
+priv const SPAN: f32 = 6.5
+priv const WIDTHS: [f32; 34] = [
+    -862.7, 3.9, 847.1, 1664.0, 2352.2, 2979.7, 3515.2, 3944.3, 4363.9, 4700.7, 4987.3, 5228.2, 5397.8, 5519.3, 5552.7, 5558.0, 5533.3
+    5461.8, 5293.4, 5099.8, 4910.5, 4597.6, 4165.8, 3583.9, 2890.5, 1928.5, 641.5, 313.4, 239.6, 203.5, 187.4, 163.3, 163.3, 163.3
+]
+/// Half width of the blade at height `y`, throat and tongue included.
+priv fn blade_half(y: f32) -> f32 {
+    let t = std.f32.max((TIP - y) * 1000.0 / SPAN, 0.0)
+    let i = std.num.min(t.to_u64(), 30)
+    let u = std.f32.min(t - i.to_f32(), 1.0)
+    let k = 1.0 - u
+    let sum = k * k * k * WIDTHS[i] + (3.0 * u * u * u - 6.0 * u * u + 4.0) * WIDTHS[i + 1]
+        + (3.0 * k * k * k - 6.0 * k * k + 4.0) * WIDTHS[i + 2] + u * u * u * WIDTHS[i + 3]
+    let half = 0.001 * std.f32.sqrt(std.f32.max(sum / 6.0, 0.0))
+    // Below the throat the tongue slips inside the grip.
+    mix(half, std.f32.min(half, grip_half(y) - 0.0002), step_up(-0.104, -0.114, y))
+}
+
+/// The right side of the blade from `bottom` up to the tip, a point every 1.4 mm along the edge.
+priv fn right_side(bottom: f32) -> Vec<bloodshot.Point2> {
+    let pts: Vec<bloodshot.Point2> = []
+    let last = bloodshot.pt2(blade_half(bottom), bottom)
+    pts.push(last)
+    let run: f32 = 0.0
+    let steps: u64 = 6000
+    for i in 1..steps {
+        // Steps shrink toward the tip, where the edge runs level.
+        let k = 1.0 - i.to_f32() / steps.to_f32()
+        let y = TIP - (TIP - bottom) * k * k
+        let p = bloodshot.pt2(blade_half(y), y)
+        run += std.f32.hypot(p.x - last.x, p.y - last.y)
+        last = p
+        if run >= 0.0014 && p.x > 0.0010 {
+            pts.push(p)
+            run = 0.0
+        }
+    }
+    pts
+}
+
+/// Both sides and the tip, counter-clockwise from the lower right corner.
+priv fn mirrored(right: Vec<bloodshot.Point2>) -> Vec<bloodshot.Point2> {
+    let pts: Vec<bloodshot.Point2> = []
+    for p in right { pts.push(p) }
+    pts.push(bloodshot.pt2(0.0, TIP))
+    for i in 0..right.len() {
+        let p = right[right.len() - 1 - i]
+        pts.push(bloodshot.pt2(-p.x, p.y))
+    }
+    pts
+}
+
+/// Blade: egg-shaped, flowing through the throat into the tongue under the grip.
+priv fn blade_outline() -> Vec<bloodshot.Point2> { mirrored(right_side(-0.172)) }
+
+/// Rubber: the blade drawn in by 0.9 mm and cut straight above the grip.
+priv fn rubber_outline() -> Vec<bloodshot.Point2> {
+    let blade = mirrored(right_side(-0.0800))
+    let right: Vec<bloodshot.Point2> = []
+    for i in 1..(blade.len() / 2) {
+        let o = outward(blade.view_of(), i)
+        let p = bloodshot.pt2(blade[i].x - 0.0009 * o.x, blade[i].y - 0.0009 * o.y)
+        if p.y > CUT + 0.0002 { right.push(p) }
+    }
+    let pts: Vec<bloodshot.Point2> = []
+    for p in right { pts.push(p) }
+    pts.push(bloodshot.pt2(0.0, TIP - 0.0009))
+    for i in 0..right.len() {
+        let p = right[right.len() - 1 - i]
+        pts.push(bloodshot.pt2(-p.x, p.y))
+    }
+    let (a, b) = (right[0], right[1])
+    let edge = a.x + (b.x - a.x) * (CUT - a.y) / (b.y - a.y) // The sides run on to the cut.
+    for i in 0..61 { pts.push(bloodshot.pt2(-edge + 2.0 * edge * i.to_f32() / 60.0, CUT)) }
+    pts
+}
+
+/// Outward normal of a closed counter-clockwise outline at `i`.
+priv fn outward(pts: [bloodshot.Point2], i: u64) -> bloodshot.V3 {
+    let n = pts.len()
+    let a = pts[(i + n - 1) % n]
+    let b = pts[(i + 1) % n]
+    bloodshot.v3(b.y - a.y, a.x - b.x, 0.0).unit()
+}
+
+/// One flat face with a rounded rim, seen from +Z. The rim turns down `lip` metres at the outline.
+priv fn face(mut m: bloodshot.Mesh3D, pts: [bloodshot.Point2], z: f32, lip: f32, up: f32) {
+    let n = pts.len()
+    let hub = m.positions.len()
+    m.vertex(bloodshot.v3(0.0, 0.0, z), bloodshot.v3(0.0, 0.0, up), 0.5, 0.5)
+    for r in 0..5 {
+        let a = 0.5 * std.f32.PI * r.to_f32() / 4.0
+        let inset = lip * (1.0 - std.f32.sin(a))
+        let drop = lip * (1.0 - std.f32.cos(a))
+        for i in 0..n {
+            let o = outward(pts, i)
+            let p = bloodshot.v3(pts[i].x - o.x * inset, pts[i].y - o.y * inset, z - up * drop)
+            m.vertex(p, o.mul(std.f32.sin(a)).add(bloodshot.v3(0.0, 0.0, up * std.f32.cos(a))), p.x / SPREAD + 0.5, p.y / SPREAD + 0.5)
+        }
+    }
+    for i in 0..n {
+        let j = (i + 1) % n
+        let first = hub + 1
+        if up > 0.0 { m.triangle(hub, first + i, first + j) } else { m.triangle(hub, first + j, first + i) }
+        for r in 0..4 {
+            let a = first + r * n
+            let b = a + n
+            if up > 0.0 {
+                m.triangle(a + i, b + i, a + j)
+                m.triangle(a + j, b + i, b + j)
+            } else {
+                m.triangle(a + i, a + j, b + i)
+                m.triangle(a + j, b + j, b + i)
+            }
+        }
+    }
+}
+
+/// The wall between two heights. `v` runs 0..1 across it when `across`, else in the scale of the faces.
+priv fn wall(mut m: bloodshot.Mesh3D, pts: [bloodshot.Point2], z0: f32, z1: f32, grow: f32, across: bool, from: u64, to: u64) {
+    let base = m.positions.len()
+    let run: f32 = 0.0
+    let n = pts.len()
+    for k in from..(to + 1) {
+        let i = k % n
+        if k > from {
+            let q = pts[(k - 1) % n]
+            run += std.f32.hypot(pts[i].x - q.x, pts[i].y - q.y)
+        }
+        let o = outward(pts, i)
+        let (x, y) = (pts[i].x + o.x * grow, pts[i].y + o.y * grow)
+        let top = if across { 1.0 } else { (z1 - z0) / SPREAD }
+        m.vertex(bloodshot.v3(x, y, z0), o, run / SPREAD, 0.0)
+        m.vertex(bloodshot.v3(x, y, z1), o, run / SPREAD, top)
+    }
+    for k in 0..(to - from) {
+        let a = base + 2 * k
+        m.triangle(a, a + 2, a + 1)
+        m.triangle(a + 1, a + 2, a + 3)
+    }
+}
+
+/// Edge tape between two points of the outline: a flat band 0.22 mm thick, folded onto the wood on both faces
+/// and thinning to nothing at its ends.
+priv fn band(mut m: bloodshot.Mesh3D, pts: [bloodshot.Point2], from: u64, to: u64) {
+    let up = bloodshot.v3(0.0, 0.0, 1.0)
+    // Corners across the band: outward share, height, normal, place on the map. Doubled where the band folds.
+    let out: [f32; 6] = [-0.0003, 1.0, 1.0, 1.0, 1.0, -0.0003]
+    let high: [f32; 6] = [-0.00316, -0.0029, -0.0029, 0.0029, 0.0029, 0.00316]
+    let lean: [f32; 6] = [-1.0, -1.0, 0.0, 0.0, 1.0, 1.0]
+    let spot: [f32; 6] = [0.01, 0.02, 0.02, 0.98, 0.98, 0.99]
+    for k in from..(to + 1) {
+        let o = outward(pts, k)
+        let thick = 0.00022 * step_up(0.0, 8.0, std.num.min(k - from, to - k).to_f32())
+        for c in 0..6 {
+            let grow = if out[c] < 0.0 { out[c] } else { thick }
+            m.vertex(bloodshot.v3(pts[k].x + o.x * grow, pts[k].y + o.y * grow, high[c]), o.add(up.mul(lean[c])).unit(), (k - from).to_f32() * 0.0014 / SPREAD, spot[c])
+        }
+        if k == from { continue }
+        let b = m.positions.len() - 6
+        for q in 0..3 {
+            let (low, last) = (b + 2 * q, b + 2 * q - 6)
+            m.triangle(last, low, last + 1)
+            m.triangle(last + 1, low, low + 1)
+        }
+    }
+}
+
+// ---- Grip ----
+
+/// Half width of the flared grip, mm, every 8 mm down from its top.
+priv const FLARE: [f32; 15] = [11.6, 12.4, 13.4, 13.9, 14.0, 13.7, 13.35, 13.3, 13.5, 13.85, 14.4, 15.15, 16.0, 16.75, 17.4]
+priv fn grip_half(y: f32) -> f32 {
+    let t = ui.clamp01((GRIP_TOP - y) / 0.096) * 12.0
+    let i = std.num.min(t.to_u64(), 11)
+    let u = t - i.to_f32()
+    let (a, b, c, d) = (FLARE[i], FLARE[i + 1], FLARE[i + 2], FLARE[i + 3])
+    0.0005 * (2.0 * b + u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a))))
+}
+/// Half depth: an arched slope out of the blade, 11 mm at the waist, 12.25 at the end.
+priv fn grip_depth(y: f32) -> f32 {
+    if y > -0.092 { return WOOD + (0.0112 - WOOD) * std.f32.sin(0.5 * std.f32.PI * ui.clamp01((GRIP_TOP - y) / (GRIP_TOP + 0.092))) }
+    let t = (-0.122 - y) / 0.030
+    if t < 0.0 { 0.0110 + 0.0002 * t * t } else { 0.0110 + 0.00045 * t * t * (1.0 - 0.06 * t) }
+}
+/// Two rounded scales glued on the blade: a point of the section, `u` once around from the left edge over the front.
+priv const ROUND: f32 = 2.5
+priv const ARC: f32 = 0.43
+priv fn section(u: f32, w: f32, d: f32) -> (f32, f32) {
+    let back = u >= 0.5
+    let k = if back { u - 0.5 } else { u }
+    let side: f32 = if back { -1.0 } else { 1.0 }
+    if k > ARC { return (side * w, side * WOOD * (1.0 - 2.0 * (k - ARC) / (0.5 - ARC))) }
+    let a = std.f32.PI * (k / ARC - 0.5)
+    let (s, c) = (std.f32.sin(a), std.f32.max(std.f32.cos(a), 0.0))
+    let r = std.f32.pow(std.f32.pow(std.f32.abs(s), ROUND) + std.f32.pow(c, ROUND), -1.0 / ROUND)
+    (side * w * r * s, side * (WOOD + (d - WOOD) * r * c))
+}
+priv fn fall(x: f32, p: f32) -> f32 { 1.0 - std.f32.sqrt(std.f32.max(1.0 - std.f32.pow(std.f32.min(std.f32.abs(x), 1.0), p), 0.0)) }
+/// Height of the butt over its end point: cut on an arc across the width, its edge rounded over. `r` is 1 on the rim.
+priv fn butt(a: f32, r: f32) -> f32 { GRIP_END + 0.0036 * fall(a, 3.0) + 0.0010 * fall(r, 7.0) }
+
+priv const GRIP_ROWS: u64 = 72
+priv const BUTT_ROWS: u64 = 20
+priv const GRIP_SIDES: u64 = 160
+/// The surface: `t` 0..1 runs down the grip, 1..2 from the rim to the middle of the butt.
+priv fn grip_at(t: f32, u: f32) -> bloodshot.V3 {
+    let v = u - std.f32.floor(u)
+    let (a, _z) = section(v, 1.0, 1.0)
+    let rim = butt(a, 1.0)
+    let y = GRIP_TOP + (rim - GRIP_TOP) * std.f32.min(t, 1.0)
+    let (x, z) = section(v, grip_half(y), grip_depth(y))
+    if t <= 1.0 { return bloodshot.v3(x, y, z) }
+    let r = std.f32.cos(0.5 * std.f32.PI * (t - 1.0))
+    bloodshot.v3(x * r, butt(a * r, r), z * r)
+}
+/// Share of the grip map kept for the butt, at its lower edge.
+priv const BUTT_BAND: f32 = 0.18
+priv fn grip_uv(p: bloodshot.V3, u: f32, end: bool) -> (f32, f32) {
+    if end { (0.5 + p.x / 0.040, BUTT_BAND * (0.5 + p.z / 0.030)) } else { (u, 1.0 - (GRIP_TOP - p.y) / 0.102 * (0.99 - BUTT_BAND)) }
+}
+priv fn grip_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let row = GRIP_SIDES + 1
+    for part in 0..2 {
+        let rows = if part == 0 { GRIP_ROWS } else { BUTT_ROWS }
+        let base = m.positions.len()
+        for k in 0..(rows + 1) {
+            let t = part.to_f32() + k.to_f32() / rows.to_f32()
+            let (ta, tb) = (std.f32.max(t - 0.004, 0.0), std.f32.min(t + 0.004, 1.98))
+            for i in 0..row {
+                let u = i.to_f32() / GRIP_SIDES.to_f32()
+                let p = grip_at(t, u)
+                let down = grip_at(tb, u).sub(grip_at(ta, u))
+                let around = grip_at(t, u + 0.002).sub(grip_at(t, u - 0.002))
+                let n = if t > 1.95 { bloodshot.v3(0.0, -1.0, 0.0) } else { down.cross(around).unit() }
+                let (mu, mv) = grip_uv(p, u, part == 1)
+                m.vertex(p, n, mu, mv)
+            }
+        }
+        for k in 1..(rows + 1) {
+            for i in 0..GRIP_SIDES {
+                let up = base + (k - 1) * row + i
+                let low = base + k * row + i
+                if part == 0 || k < rows { m.triangle(low, low + 1, up) }
+                m.triangle(up, low + 1, up + 1)
+            }
+        }
+    }
+    m
+}
+
+// ---- Badge ----
+
+/// The metal label, lengthwise on the front of the grip: middle, half width, half length, corner radius.
+priv const BADGE_Y: f32 = -0.1516
+priv const BADGE_W: f32 = 0.00405
+priv const BADGE_L: f32 = 0.01615
+priv const BADGE_R: f32 = 0.0016
+priv fn badge_mesh() -> bloodshot.Mesh3D {
+    let pts: Vec<bloodshot.Point2> = []
+    for q in 0..4 {
+        let sx: f32 = if q == 0 || q == 3 { 1.0 } else { -1.0 }
+        let sy: f32 = if q < 2 { 1.0 } else { -1.0 }
+        for i in 0..13 {
+            let a = 0.5 * std.f32.PI * (q.to_f32() + i.to_f32() / 12.0)
+            pts.push(bloodshot.pt2(sx * (BADGE_W - BADGE_R) + BADGE_R * std.f32.cos(a), sy * (BADGE_L - BADGE_R) + BADGE_R * std.f32.sin(a)))
+        }
+        // Straight sides carry points too, so the label follows the flare.
+        let up: f32 = if q == 0 { 0.0 } else if q == 1 { -1.0 } else if q == 2 { 0.0 } else { 1.0 }
+        if up != 0.0 { for i in 1..16 { pts.push(bloodshot.pt2(sx * BADGE_W, -up * (BADGE_L - BADGE_R) * (1.0 - i.to_f32() / 8.0))) } }
+    }
+    let flat = bloodshot.Mesh3D {}
+    face(mut flat, pts.view_of(), 0.0, 0.0004, 1.0)
+    let m = bloodshot.Mesh3D {}
+    for i in 0..flat.positions.len() {
+        let p = flat.positions[i]
+        let (y, d) = (p.y + BADGE_Y, grip_depth(p.y + BADGE_Y))
+        let on = WOOD + (d - WOOD) * std.f32.pow(1.0 - std.f32.pow(std.f32.abs(p.x) / grip_half(y), ROUND), 1.0 / ROUND)
+        m.vertex(bloodshot.v3(p.x, y, on + 0.00034 + p.z), flat.normals[i], 0.5 + p.x / (2.0 * BADGE_W), 0.5 + p.y / (2.0 * BADGE_L))
+    }
+    for i in 0..(flat.indices.len() / 3) { m.triangle(flat.indices[3 * i].to_u64(), flat.indices[3 * i + 1].to_u64(), flat.indices[3 * i + 2].to_u64()) }
+    m
+}
+
+// ---- Ball ----
+
+priv fn ball_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let (rows, cols) = (96u64, 192u64)
+    for j in 0..(rows + 1) {
+        let b = std.f32.PI * (j.to_f32() / rows.to_f32() - 0.5)
+        for i in 0..(cols + 1) {
+            let a = std.f32.TAU * i.to_f32() / cols.to_f32()
+            let n = bloodshot.v3(std.f32.cos(b) * std.f32.sin(a), std.f32.sin(b), std.f32.cos(b) * std.f32.cos(a))
+            m.vertex(n.mul(BALL_R), n, i.to_f32() / cols.to_f32(), j.to_f32() / rows.to_f32())
+        }
+    }
+    let row = cols + 1
+    for j in 0..rows {
+        for i in 0..cols {
+            let a = j * row + i
+            if j > 0 { m.triangle(a, a + 1, a + row) }
+            if j + 1 < rows { m.triangle(a + row, a + 1, a + row + 1) }
+        }
+    }
+    m
+}
+
+// ---- Paint ----
+
+/// Colour and cover of a cut-out at (`x`, `y`) from its centre, both in units of its width, `y` up.
+priv fn stamp(c: bloodshot.Color2D, x: f32, y: f32) -> bloodshot.Rgba2D {
+    let u = x + 0.5
+    let w = y * c.w.to_f32() / c.h.to_f32() + 0.5
+    if u <= 0.002 || u >= 0.998 || w <= 0.002 || w >= 0.998 { return bloodshot.Rgba2D { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } }
+    c.sample(u, 1.0 - w, .Clamp, .Bilinear)
+}
+priv fn over(base: bloodshot.V3, top: bloodshot.Rgba2D, k: f32) -> bloodshot.V3 {
+    base.lerp(bloodshot.v3(top.r, top.g, top.b), ui.clamp01(top.a * k))
+}
+
+/// Pale limba of the blade, grain along the handle.
+priv fn paint_limba(grain: bloodshot.Field2D, grit: bloodshot.Field2D, x: f32, y: f32) -> bloodshot.V3 {
+    let sway = 0.0011 * (noise(grain, x * 9.0, y * 5.0) - 0.5)
+    let band = noise(grain, (x + sway) * 74.0, y * 5.0)
+    let hair = noise(grit, (x + sway) * 26.0, y * 5.0)
+    let c = bloodshot.V3.srgb(238u8, 219u8, 176u8).lerp(bloodshot.V3.srgb(196u8, 158u8, 96u8), 0.90 * step_up(0.46, 0.74, band))
+    c.lerp(bloodshot.V3.srgb(164u8, 124u8, 76u8), 0.42 * step_up(0.56, 0.78, hair))
+}
+/// How deep the pores of the grip's veneer are at `a` metres around it: short dark dashes, gathered in streaks.
+priv fn pores_at(grain: bloodshot.Field2D, grit: bloodshot.Field2D, a: f32, y: f32) -> f32 {
+    let streak = noise(grain, a * 40.0, y * 1.7)
+    step_up(0.55 - 0.20 * (streak - 0.3), 0.70, noise(grit, a * 62.0, y * 2.2 + 0.2))
+}
+/// Stained veneer: `dye` over the grain.
+priv fn paint_dye(grain: bloodshot.Field2D, a: f32, y: f32, pore: f32, dye: bloodshot.V3) -> bloodshot.V3 {
+    let broad = noise(grain, a * 60.0 + 0.4, y * 2.2)
+    let fine = noise(grain, a * 330.0, y * 4.0 + 0.3)
+    dye.mul((0.80 + 0.30 * broad + 0.50 * (fine - 0.5) + 0.06) * (1.0 - 0.60 * pore))
+}
+
+/// What the mould leaves at the foot of the rubber, 0..1: two rules, the club mark, and the club's name in a frame.
+priv fn moulding(mark: bloodshot.Color2D, word: bloodshot.Color2D, x: f32, y: f32) -> f32 {
+    if y > -0.0570 || y < -0.0740 { return 0.0 }
+    let rule = std.f32.min(std.f32.abs(y + 0.0584), std.f32.abs(y + 0.0726))
+    let up = 0.8 * (1.0 - step_up(0.00012, 0.00030, rule))
+    let (fx, fy) = (std.f32.abs(x - 0.0115) - 0.0265, std.f32.abs(y + 0.0655) - 0.0046)
+    up = std.f32.max(up, 0.8 * (1.0 - step_up(0.00012, 0.00030, std.f32.abs(std.f32.max(fx, fy)))))
+    up = std.f32.max(up, stamp(word, (x - 0.0115) / 0.0470, (y + 0.0655) / 0.0470).a)
+    let m = stamp(mark, (x + 0.0275) / 0.0136, (y + 0.0655) / 0.0136)
+    std.f32.max(up, m.a * step_up(0.10, 0.30, std.f32.max(m.r, m.b)))
+}
+
+priv fn ply_image(grain: bloodshot.Field2D) -> bloodshot.Color2D {
+    let c = bloodshot.Color2D.fill(2048u32, 128u32, bloodshot.Rgba2D { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })
+    // Limba, spruce, a thick ayous core, and back.
+    let edge: [f32; 6] = [0.0, 0.11, 0.29, 0.71, 0.89, 1.0]
+    let tone: [bloodshot.V3; 5] = [
+        bloodshot.V3.srgb(228u8, 200u8, 150u8), bloodshot.V3.srgb(214u8, 178u8, 124u8), bloodshot.V3.srgb(240u8, 222u8, 184u8)
+        bloodshot.V3.srgb(214u8, 178u8, 124u8), bloodshot.V3.srgb(228u8, 200u8, 150u8)
+    ]
+    for y in 0u32..128u32 {
+        let t = (y.to_f32() + 0.5) / 128.0
+        let k: u64 = 0
+        while k < 4 && t > edge[k + 1] { k += 1 }
+        let near = std.f32.min(t - edge[k], edge[k + 1] - t)
+        let glue = if (k == 0 && t < 0.05) || (k == 4 && t > 0.95) { 0.0 } else { 1.0 - step_up(0.004, 0.018, near) }
+        for x in 0u32..2048u32 {
+            let u = x.to_f32() / 2048.0
+            let cells = noise(grain, u * 26.0, t * 0.8 + 0.17 * k.to_f32())
+            let run = noise(grain, u * 3.0, t * 9.0 + 0.31 * k.to_f32())
+            let shade = 0.74 + 0.4 * cells + 0.24 * (run - 0.5)
+            c.set(x, y, ink(tone[k].mul(shade).lerp(bloodshot.V3.srgb(84u8, 52u8, 32u8), 0.75 * glue)))
+        }
+    }
+    c
+}
+
+/// How dusty a texel of the rubber is, and how polished by contacts.
+priv fn play_marks(cloud: bloodshot.Field2D, x: f32, y: f32) -> (f32, f32) {
+    let dust: f32 = 0.0
+    let shine: f32 = 0.0
+    for i in 0..46 {
+        let n = i.to_f32() + 1.0
+        let far = 0.052 * std.f32.sqrt(chance(n, 1.0))
+        let a = std.f32.TAU * chance(n, 2.0)
+        let (dx, dy) = (x - far * std.f32.cos(a), y - 0.008 - far * std.f32.sin(a))
+        // Brushed contacts drag the round print of the ball into a short smear.
+        let turn = 1.1 + 1.2 * (chance(n, 3.0) - 0.5)
+        let (c, s) = (std.f32.cos(turn), std.f32.sin(turn))
+        let size = 0.0036 + 0.0040 * chance(n, 4.0)
+        let long = 1.0 + 1.3 * chance(n, 5.0) * chance(n, 6.0)
+        let d = std.f32.hypot((dx * c + dy * s) / (size * long), (dy * c - dx * s) / size)
+        if d > 1.5 { continue }
+        // Each print is lighter on one side and breaks up, never a full ring.
+        let k = (0.15 + 0.85 * chance(n, 7.0)) * step_up(0.36, 0.66, noise(cloud, x * 9.0 + 0.37 * n, y * 9.0 + 0.11 * n))
+        let lit = 0.5 + 0.5 * std.f32.cos(std.f32.atan2(dy, dx) - std.f32.TAU * chance(n, 8.0))
+        let rim = (d - 0.92) / 0.24
+        dust += k * (0.10 * lit * lit * std.f32.exp(-rim * rim) + 0.15 * (1.0 - step_up(0.3, 1.1, d)))
+        shine += k * (1.0 - step_up(0.55, 0.95, d))
+    }
+    (ui.clamp01(dust), ui.clamp01(shine))
+}
+
+/// Builds the meshes and paints the maps. Call once, before the scene is made.
+pub fn make_props(mut g: bloodshot.Geometry3D) -> Props needs { bloodshot.Host } fails { bloodshot.Error } {
+    let grain = bloodshot.fbm_tile(512u32, 512u32, 6u32, 5u32, 11u32)
+    let grit = bloodshot.fbm_tile(1024u32, 1024u32, 90u32, 3u32, 23u32)
+    let cloud = bloodshot.fbm_tile(256u32, 256u32, 4u32, 4u32, 37u32)
+    let mark_file = bloodshot.decode_image_rgba(MARK_FILE)?
+    let mark = bloodshot.Color2D.from_srgb_rgba8(mark_file.width, mark_file.height, mark_file.rgba.view_of())?
+    let word_file = bloodshot.decode_image_rgba(WORD_FILE)?
+    let word = bloodshot.Color2D.from_srgb_rgba8(word_file.width, word_file.height, word_file.rgba.view_of())?
+
+    // Rubber sheets.
+    let size: u32 = 2048u32
+    let red = bloodshot.Color2D.fill(size, size, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    let black = bloodshot.Color2D.fill(size, size, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    let rough = bloodshot.Field2D.zeros(size, size)
+    let relief = bloodshot.Field2D.zeros(size, size)
+    let red_ink = bloodshot.V3.srgb(186u8, 8u8, 12u8)
+    let black_ink = bloodshot.V3.srgb(20u8, 20u8, 22u8)
+    let powder = bloodshot.V3.srgb(196u8, 186u8, 176u8)
+    for y in 0u32..size {
+        for x in 0u32..size {
+            let u = (x.to_f32() + 0.5) / size.to_f32()
+            let t = 1.0 - (y.to_f32() + 0.5) / size.to_f32()
+            let (px, py) = ((u - 0.5) * SPREAD, (t - 0.5) * SPREAD)
+            if std.f32.hypot(px, py) > 0.092 {
+                // Off the face: only the sides of the sheet read this part.
+                red.set(x, y, ink(red_ink))
+                black.set(x, y, ink(black_ink))
+                rough.set(x, y, 0.42)
+                continue
+            }
+            let (dust, shine) = play_marks(cloud, px, py)
+            let raised = moulding(mark, word, px, py)
+            let grain_here = noise(grit, u * 2.0, t * 2.0)
+            let cloudy = noise(cloud, u * 1.5, t * 1.5)
+            let rim = step_up(0.86, 1.0, std.f32.hypot(px / 0.0735, (py + 0.001) / 0.0775))
+            let speck = step_up(0.70, 0.80, grain_here)
+            let film = ui.clamp01(0.05 * cloudy + dust * (0.5 + 0.9 * grain_here) + 0.10 * rim * cloudy + 0.30 * speck)
+            red.set(x, y, ink(red_ink.mul(0.94 + 0.12 * cloudy + 0.10 * raised).lerp(powder, 0.09 * film)))
+            black.set(x, y, ink(black_ink.mul(1.0 + 0.15 * raised).lerp(powder, 0.050 * film)))
+            rough.set(x, y, ui.clamp01(0.36 + 0.16 * (cloudy - 0.5) + 0.22 * film - 0.05 * shine))
+            relief.set(x, y, 0.08 * grain_here + 0.75 * raised)
+        }
+    }
+
+    // Blade faces and the grip.
+    let wood = bloodshot.Color2D.fill(1536u32, 1536u32, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    for y in 0u32..1536u32 {
+        for x in 0u32..1536u32 { wood.set(x, y, ink(paint_limba(grain, grit, (x.to_f32() / 1536.0 - 0.5) * SPREAD, (0.5 - y.to_f32() / 1536.0) * SPREAD))) }
+    }
+    let magenta = bloodshot.V3.srgb(212u8, 20u8, 121u8)
+    let raspberry = bloodshot.V3.srgb(200u8, 32u8, 58u8)
+    let royal = bloodshot.V3.srgb(34u8, 66u8, 160u8)
+    let cream = bloodshot.V3.srgb(242u8, 228u8, 194u8)
+    let (gw, gh) = (2048u32, 2560u32)
+    let grip = bloodshot.Color2D.fill(gw, gh, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    let grip_relief = bloodshot.Field2D.zeros(gw, gh)
+    for y in 0u32..gh {
+        let t = 1.0 - (y.to_f32() + 0.5) / gh.to_f32()
+        let end = t < BUTT_BAND
+        let py = if end { GRIP_END } else { GRIP_TOP - 0.102 * (1.0 - t) / (0.99 - BUTT_BAND) }
+        let (half, deep) = (grip_half(py), grip_depth(py))
+        for x in 0u32..gw {
+            let u = (x.to_f32() + 0.5) / gw.to_f32()
+            let (px, pz) = if end { ((u - 0.5) * 0.040, (t / BUTT_BAND - 0.5) * 0.030) } else { section(u, half, deep) }
+            // The bare blade shows between the two scales.
+            let core = 1.0 - step_up(WOOD - 0.00008, WOOD + 0.00008, std.f32.abs(pz))
+            let ply = std.f32.abs(pz) / WOOD
+            let bare = if ply > 0.42 && ply < 0.78 { bloodshot.V3.srgb(196u8, 156u8, 102u8) } else { bloodshot.V3.srgb(226u8, 200u8, 152u8) }
+            if end {
+                let cells = noise(grit, px * 22.0, pz * 22.0)
+                grip.set(x, y, ink(royal.mul(0.50 + 0.45 * cells).lerp(bare.mul(0.70 + 0.5 * cells), core)))
+                continue
+            }
+            let a = u * 0.088
+            let pore = pores_at(grain, grit, a, py)
+            // Marquetry: raspberry, a cream chevron pointing at the butt, a little off the axis, then royal blue.
+            let low = -0.1487 + 1.08 * std.f32.abs(px + 0.0069) - py
+            let c = paint_dye(grain, a, py, pore, raspberry.lerp(bloodshot.v3(0.80, 0.16, 0.20), 0.10 * step_up(-0.0935, -0.0915, py)))
+            c = c.lerp(paint_dye(grain, a + 0.03, py, 0.25 * pore, cream), step_up(-0.00005, 0.00005, low))
+            c = c.lerp(paint_dye(grain, a + 0.05, py, 0.8 * pore, royal), step_up(0.00895, 0.00905, low))
+            let seam = std.f32.min(std.f32.abs(low), std.f32.abs(low - 0.0090))
+            c = c.mul(1.0 - 0.30 * (1.0 - step_up(0.00004, 0.00016, seam)))
+            grip.set(x, y, ink(c.lerp(bare.mul(0.78 + 0.4 * noise(grain, py * 60.0, pz * 40.0)), core)))
+            grip_relief.set(x, y, 0.22 * noise(grain, a * 330.0, py * 4.0 + 0.3) - 0.30 * pore * (1.0 - core))
+        }
+    }
+
+    // The label: brushed metal with the club mark and name, read from the blade to the butt.
+    let (lw, lh) = (512u32, 2048u32)
+    let badge = bloodshot.Color2D.fill(lw, lh, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    for y in 0u32..lh {
+        let py = (0.5 - (y.to_f32() + 0.5) / lh.to_f32()) * 2.0 * BADGE_L
+        for x in 0u32..lw {
+            let px = ((x.to_f32() + 0.5) / lw.to_f32() - 0.5) * 2.0 * BADGE_W
+            let brushed = noise(grit, px * 90.0, py * 3.0)
+            let c = bloodshot.V3.srgb(178u8, 208u8, 226u8).mul(0.90 + 0.20 * brushed)
+            c = over(c, stamp(mark, (0.0098 - py) / 0.0082, px / 0.0082), 1.0)
+            let letter = stamp(word, (-0.0050 - py) / 0.0178, px / 0.0178)
+            c = c.lerp(bloodshot.V3.srgb(22u8, 24u8, 34u8), ui.clamp01(letter.a))
+            let rim = std.f32.max(std.f32.abs(px) - BADGE_W, std.f32.abs(py) - BADGE_L) + 0.0005
+            badge.set(x, y, ink(c.mul(1.0 - 0.25 * (1.0 - step_up(0.00004, 0.00010, std.f32.abs(rim))))))
+        }
+    }
+
+    // Edge tape: black with a fine club line down the middle.
+    let tape = bloodshot.Color2D.fill(1024u32, 64u32, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    for y in 0u32..64u32 {
+        let t = std.f32.abs((y.to_f32() + 0.5) / 64.0 - 0.5)
+        for x in 0u32..1024u32 {
+            let worn = noise(grain, x.to_f32() / 1024.0 * 5.0, y.to_f32() / 160.0)
+            let c = bloodshot.V3.srgb(20u8, 20u8, 22u8).lerp(magenta, 1.0 - step_up(0.09, 0.12, t))
+            let scuff = step_up(0.62, 0.78, worn) * step_up(0.25, 0.5, t)
+            tape.set(x, y, ink(c.lerp(powder, 0.22 * scuff)))
+        }
+    }
+    let (near, _gap) = bloodshot.worley_tile(512u32, 512u32, 48u32, 48u32, 5u32)
+    let pores = bloodshot.Field2D.zeros(512u32, 512u32)
+    for y in 0u32..512u32 { for x in 0u32..512u32 { pores.set(x, y, 0.45 + 0.55 * step_up(0.16, 0.42, near.get(x, y))) } }
+
+    // Ball: print, seam, scuffs.
+    let (bw, bh) = (2048u32, 1024u32)
+    let shell = bloodshot.Color2D.fill(bw, bh, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    let plain = bloodshot.Color2D.fill(bw, bh, ink(bloodshot.v3(0.0, 0.0, 0.0)))
+    let ball_rough = bloodshot.Field2D.zeros(bw, bh)
+    let ball_relief = bloodshot.Field2D.zeros(bw, bh)
+    let white = bloodshot.V3.srgb(243u8, 241u8, 234u8)
+    let face_on = bloodshot.v3(0.94, 0.27, -0.24).unit() // Turned to the lens while the server holds the ball.
+    for y in 0u32..bh {
+        let t = 1.0 - (y.to_f32() + 0.5) / bh.to_f32()
+        let b = std.f32.PI * (t - 0.5)
+        for x in 0u32..bw {
+            let u = (x.to_f32() + 0.5) / bw.to_f32()
+            let a = std.f32.TAU * u
+            let d = bloodshot.v3(std.f32.cos(b) * std.f32.sin(a), std.f32.sin(b), std.f32.cos(b) * std.f32.cos(a))
+            let seam = 1.0 - step_up(0.004, 0.013, std.f32.abs(d.y))
+            let cloudy = noise(cloud, u * 2.0, t)
+            let hair = noise(grit, u * 0.7 + 0.12 * cloudy, t * 2.6)
+            let scuff = step_up(0.66, 0.80, hair) * step_up(0.45, 0.70, cloudy)
+            let c = white.mul(0.985 + 0.03 * (cloudy - 0.5) - 0.07 * seam).lerp(bloodshot.V3.srgb(168u8, 164u8, 160u8), 0.30 * scuff)
+            plain.set(x, y, ink(c))
+            // The print sits on both halves, facing away from each other.
+            for half in 0..2 {
+                let side: f32 = if half == 0 { 1.0 } else { -1.0 }
+                let mid = face_on.mul(side)
+                if d.dot(mid) < 0.3 { continue }
+                let up = bloodshot.v3(0.0, 1.0, 0.0).sub(mid.mul(mid.y)).unit()
+                let right = up.cross(mid)
+                let (sx, sy) = (d.dot(right), d.dot(up))
+                let worn = 0.97 - 0.20 * scuff
+                c = over(c, stamp(mark, sx / 0.86, (sy - 0.27) / 0.86), worn)
+                let letter = stamp(word, sx / 1.06, (sy + 0.25) / 1.06)
+                c = c.lerp(bloodshot.V3.srgb(24u8, 22u8, 26u8), ui.clamp01(letter.a * worn))
+            }
+            shell.set(x, y, ink(c))
+            ball_rough.set(x, y, ui.clamp01(0.29 + 0.10 * (cloudy - 0.5) + 0.22 * scuff + 0.10 * seam))
+            ball_relief.set(x, y, 0.10 * noise(grit, u * 4.0, t * 2.0) - 0.5 * seam - 0.12 * scuff)
+        }
+    }
+
+    // Meshes.
+    let edge = blade_outline()
+    let cut = rubber_outline()
+    let caps = bloodshot.Mesh3D {}
+    face(mut caps, edge.view_of(), 0.0031, 0.0002, 1.0)
+    face(mut caps, edge.view_of(), -0.0031, 0.0002, -1.0)
+    let ply = bloodshot.Mesh3D {}
+    wall(mut ply, edge.view_of(), -0.0029, 0.0029, 0.0, true, 0, edge.len())
+    // The tape covers the edge above the shoulders: a thin band that stops where the fingers go.
+    let strip = bloodshot.Mesh3D {}
+    let first: u64 = 0
+    while edge[first].y < -0.066 { first += 1 }
+    let last = edge.len() - 1 - first
+    band(mut strip, edge.view_of(), first, last)
+    let sponge = bloodshot.Mesh3D {}
+    wall(mut sponge, cut.view_of(), 0.0031, 0.0052, -0.0003, false, 0, cut.len())
+    let sheet = bloodshot.Mesh3D {}
+    face(mut sheet, cut.view_of(), 0.0066, 0.0004, 1.0)
+    wall(mut sheet, cut.view_of(), 0.0051, 0.0062, 0.0, false, 0, cut.len())
+    Props {
+        caps: g.add(caps), ply: g.add(ply), tape: g.add(strip), sponge: g.add(sponge), sheet: g.add(sheet)
+        grip: g.add(grip_mesh()), badge: g.add(badge_mesh()), ball: g.add(ball_mesh())
+        wood_map: wood.upload_srgb(mut g)?, ply_map: ply_image(grain).upload_srgb(mut g)?, tape_map: tape.upload_srgb(mut g)?
+        pore_map: pores.upload_srgb(mut g)?, red_map: red.upload_srgb(mut g)?, black_map: black.upload_srgb(mut g)?
+        sheet_rough: rough.upload_linear(mut g)?, sheet_relief: relief.to_slope(1.0, .Repeat).upload_normal16(mut g)?
+        grip_map: grip.upload_srgb(mut g)?, grip_relief: grip_relief.to_slope(1.0, .Repeat).upload_normal16(mut g)?, badge_map: badge.upload_srgb(mut g)?
+        ball_map: shell.upload_srgb(mut g)?, ball_plain: plain.upload_srgb(mut g)?, ball_rough: ball_rough.upload_linear(mut g)?
+        ball_relief: ball_relief.to_slope(0.8, .Repeat).upload_normal16(mut g)?
+    }
+}
+
+// ---- Placing ----
+
+priv fn sheet_material(p: Props, red: bool) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: bloodshot.v3(1.0, 1.0, 1.0), albedo_map: if red { p.red_map } else { p.black_map }
+        roughness: 1.0, roughness_map: p.sheet_rough, normal_map: p.sheet_relief, normal_strength: 1.0, specular_aa: 1.0, base_ior: 1.52
+        clearcoat: if red { 0.22 } else { 0.10 }, coat_roughness: 0.30
+    }
+}
+priv fn sponge_material(p: Props, red: bool) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: if red { bloodshot.V3.srgb(238u8, 158u8, 62u8) } else { bloodshot.V3.srgb(222u8, 70u8, 142u8) }
+        albedo_map: p.pore_map, uv_scale: 9.0, roughness: 0.92
+    }
+}
+
+/// Places a racket for one exposure. `open` and `close` are its poses when the shutter opens and closes.
+/// `front_red` puts the red rubber on the forehand (+Z).
+pub fn racket(p: Props, mut s: bloodshot.Scene3D, open: bloodshot.Transform3D, close: bloodshot.Transform3D, front_red: bool) {
+    let white = bloodshot.v3(1.0, 1.0, 1.0)
+    let back = bloodshot.Transform3D.quaternion(bloodshot.v3(0.0, 1.0, 0.0), 0.0)
+    let (open_back, close_back) = (open.compose(back), close.compose(back))
+    s.moving_instance_trs(p.caps, open, close, bloodshot.Material3D { albedo: white, albedo_map: p.wood_map, roughness: 0.5, clearcoat: 0.25, coat_roughness: 0.3 })
+    s.moving_instance_trs(p.ply, open, close, bloodshot.Material3D { albedo: white, albedo_map: p.ply_map, roughness: 0.6 })
+    s.moving_instance_trs(p.tape, open, close, bloodshot.Material3D { albedo: white, albedo_map: p.tape_map, roughness: 0.46 })
+    s.moving_instance_trs(p.grip, open, close, bloodshot.Material3D { albedo: white, albedo_map: p.grip_map, normal_map: p.grip_relief, specular_aa: 1.0, roughness: 0.52, clearcoat: 0.22, coat_roughness: 0.32 })
+    s.moving_instance_trs(p.badge, open, close, bloodshot.Material3D { albedo: white, albedo_map: p.badge_map, metallic: 0.80, roughness: 0.34, clearcoat: 0.6, coat_roughness: 0.10 })
+    s.moving_instance_trs(p.sponge, open, close, sponge_material(p, front_red))
+    s.moving_instance_trs(p.sponge, open_back, close_back, sponge_material(p, !front_red))
+    s.moving_instance_trs(p.sheet, open, close, sheet_material(p, front_red))
+    s.moving_instance_trs(p.sheet, open_back, close_back, sheet_material(p, !front_red))
+}
+
+/// A unit quaternion.
+@derive(Copy)
+pub struct Turn { pub v: bloodshot.V3, pub w: f32 }
+priv fn turn_by(rate: bloodshot.V3, dt: f32) -> Turn {
+    let n = rate.length()
+    if n < 1.0e-3 { return Turn { v: bloodshot.v3(0.0, 0.0, 0.0), w: 1.0 } }
+    let a = 0.5 * n * dt
+    Turn { v: rate.mul(std.f32.sin(a) / n), w: std.f32.cos(a) }
+}
+priv fn after(a: Turn, b: Turn) -> Turn {
+    let v = b.v.mul(a.w).add(a.v.mul(b.w)).add(a.v.cross(b.v))
+    let w = a.w * b.w - a.v.dot(b.v)
+    let k = 1.0 / std.f32.sqrt(v.dot(v) + w * w)
+    Turn { v: v.mul(k), w: w * k }
+}
+
+/// How the ball has turned over the rally: the spin added up step by step, so nothing jumps at a contact.
+pub struct Spin { pub from: f32, pub dt: f32, pub rate: Vec<bloodshot.V3>, pub turn: Vec<Turn>, pub sum: Vec<f32> }
+/// Radians turned since the serve, whatever the axis.
+pub fn Spin.angle(k: Spin, w: f32) -> f32 {
+    if w <= k.from || k.rate.len() == 0 { return 0.0 }
+    let i = spin_index(k, w)
+    k.sum[i] + k.rate[i].length() * (w - k.from - i.to_f32() * k.dt)
+}
+
+/// `rate` is the spin in radians per second every `dt` seconds from world time `from` (`Rally.turn`, `DT`, `SERVE_W`).
+/// `show` slows the visible turn: at full rate a camera only sees a blur.
+pub fn make_spin(real: [bloodshot.V3], from: f32, dt: f32, show: f32) -> Spin {
+    let rate: Vec<bloodshot.V3> = []
+    for r in real { rate.push(r.mul(show)) }
+    let sum: Vec<f32> = []
+    let all: f32 = 0.0
+    let q = Turn { v: bloodshot.v3(0.0, 0.0, 0.0), w: 1.0 }
+    let turn: Vec<Turn> = []
+    for r in rate {
+        turn.push(q)
+        sum.push(all)
+        all += r.length() * dt
+        q = after(turn_by(r, dt), q)
+    }
+    Spin { from, dt, rate: move rate, turn: move turn, sum: move sum }
+}
+priv fn spin_index(k: Spin, w: f32) -> u64 { std.num.min(((w - k.from) / k.dt).to_u64(), k.rate.len() - 1) }
+
+/// The ball at `p` at world time `w`, turned as far as it has really spun.
+pub fn ball_pose(k: Spin, w: f32, p: bloodshot.V3) -> bloodshot.Transform3D {
+    if w <= k.from || k.rate.len() == 0 { return bloodshot.Transform3D.at(p) }
+    let i = spin_index(k, w)
+    let q = after(turn_by(k.rate[i], w - k.from - i.to_f32() * k.dt), k.turn[i])
+    bloodshot.Transform3D { origin: p, ..bloodshot.Transform3D.quaternion(q.v, q.w) }
+}
+
+/// Places the ball for one exposure: world times and centres when the shutter opens and closes.
+/// When it turns too far within the exposure to read the print, the print is left out, as a camera would.
+pub fn ball(p: Props, k: Spin, mut s: bloodshot.Scene3D, w0: f32, w1: f32, open: bloodshot.V3, close: bloodshot.V3) {
+    let turned = if w1 <= k.from || k.rate.len() == 0 { 0.0 } else { k.rate[spin_index(k, w1)].length() * (w1 - w0) / std.f32.TAU }
+    let fast = turned > 0.40
+    let a = ball_pose(k, w0, open)
+    let b = if fast { bloodshot.Transform3D { origin: close, ..a } } else { ball_pose(k, w1, close) }
+    s.moving_instance_trs(p.ball, a, b, bloodshot.Material3D {
+        albedo: bloodshot.v3(0.80, 0.80, 0.80), albedo_map: if fast { p.ball_plain } else { p.ball_map }
+        roughness: 1.0, roughness_map: p.ball_rough, clearcoat: 0.20, coat_roughness: 0.16, normal_map: p.ball_relief, specular_aa: 1.0, base_ior: 1.5
+        subsurface: 0.6, subsurface_radius: bloodshot.v3(0.0022, 0.0019, 0.0015)
+    })
+}

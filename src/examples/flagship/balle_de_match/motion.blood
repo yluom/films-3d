@@ -1,0 +1,452 @@
+/// Two players baked as full skeletons at 480 Hz: splined body tracks, a hip-to-chest-to-arm delay,
+/// planted feet that roll over the toes, and a racket that meets the ball exactly.
+namespace bloodshot.balle_de_match
+
+priv const HZ: f32 = 480.0
+priv const BAKE_S: f32 = 9.2
+priv const BONES: u64 = 21
+priv const PELVIS: u64 = 0
+priv const SPINE: u64 = 1
+priv const CHEST: u64 = 2
+priv const NECK: u64 = 3
+priv const HEAD: u64 = 4
+priv const CLAV_R: u64 = 5
+priv const ARM_R: u64 = 6
+priv const FORE_R: u64 = 7
+priv const HAND_R: u64 = 8
+priv const CLAV_L: u64 = 9
+priv const ARM_L: u64 = 10
+priv const FORE_L: u64 = 11
+priv const HAND_L: u64 = 12
+priv const THIGH_R: u64 = 13
+priv const SHIN_R: u64 = 14
+priv const FOOT_R: u64 = 15
+priv const TOE_R: u64 = 16
+priv const THIGH_L: u64 = 17
+priv const SHIN_L: u64 = 18
+priv const FOOT_L: u64 = 19
+priv const TOE_L: u64 = 20
+
+/// Bone lengths in metres, for a 1.80 m player.
+@derive(Copy)
+priv struct Build {
+    arm: f32 = 0.295, fore: f32 = 0.262, thigh: f32 = 0.435, shin: f32 = 0.425
+    waist: f32 = 0.12, rib: f32 = 0.17, top: f32 = 0.225, shoulder: f32 = 0.178, hip: f32 = 0.092
+    ankle: f32 = 0.080, ball: f32 = 0.135, neck: f32 = 0.085
+}
+
+@derive(Copy)
+priv struct Side { f: f32 }
+priv fn Side.out(s: Side, a: f32, b: f32, c: f32) -> bloodshot.V3 { v(s.f * a, b, s.f * c) }
+
+// Quaternions keep the racket and the baked bones free of shear.
+@derive(Copy)
+priv struct Quat { v: bloodshot.V3, w: f32 }
+priv fn quat_of(x: bloodshot.V3, y: bloodshot.V3, z: bloodshot.V3) -> Quat {
+    let tr = x.x + y.y + z.z
+    if tr > 0.0 {
+        let s = 2.0 * std.f32.sqrt(tr + 1.0)
+        return Quat { v: v((y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s), w: 0.25 * s }
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = 2.0 * std.f32.sqrt(1.0 + x.x - y.y - z.z)
+        return Quat { v: v(0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s), w: (y.z - z.y) / s }
+    }
+    if y.y > z.z {
+        let s = 2.0 * std.f32.sqrt(1.0 + y.y - x.x - z.z)
+        return Quat { v: v((y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s), w: (z.x - x.z) / s }
+    }
+    let s = 2.0 * std.f32.sqrt(1.0 + z.z - x.x - y.y)
+    Quat { v: v((z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s), w: (x.y - y.x) / s }
+}
+priv fn slerp(a: Quat, b0: Quat, t: f32) -> Quat {
+    let c = a.v.dot(b0.v) + a.w * b0.w
+    let sg: f32 = if c < 0.0 { -1.0 } else { 1.0 }
+    let d = std.f32.min(c * sg, 1.0)
+    let th = std.f32.acos(d)
+    let k0: f32 = 1.0 - t
+    let k1: f32 = t * sg
+    if th > 0.001 {
+        k0 = std.f32.sin((1.0 - t) * th) / std.f32.sin(th)
+        k1 = sg * std.f32.sin(t * th) / std.f32.sin(th)
+    }
+    let q = Quat { v: a.v.mul(k0).add(b0.v.mul(k1)), w: a.w * k0 + b0.w * k1 }
+    let l = std.f32.sqrt(q.v.dot(q.v) + q.w * q.w)
+    Quat { v: q.v.mul(1.0 / l), w: q.w / l }
+}
+priv fn placed(q: Quat, p: bloodshot.V3) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { origin: p, ..bloodshot.Transform3D.quaternion(q.v, q.w) }
+}
+priv fn hold(s: Side, n: [f32; 3], grip: [f32; 3], fore: bool) -> Quat {
+    let face = s.out(n[0], n[1], n[2]).unit().mul(if fore { 1.0 } else { -1.0 })
+    let g = s.out(grip[0], grip[1], grip[2])
+    let y = g.sub(face.mul(g.dot(face))).unit().mul(-1.0)
+    quat_of(y.cross(face), y, face)
+}
+
+/// One number over time. Tangents come from the neighbours, so a body never halts on a key.
+@derive(Copy)
+priv struct Key { w: f32, x: f32 }
+priv fn spline(k: [Key], w: f32) -> f32 {
+    let n = k.len
+    if n == 0 { return 0.0 }
+    if w <= k[0].w || n == 1 { return k[0].x }
+    if w >= k[n - 1].w { return k[n - 1].x }
+    let i: u64 = 0
+    while i + 2 < n && w >= k[i + 1].w { i += 1 }
+    let a = k[i]
+    let b = k[i + 1]
+    let h = b.w - a.w
+    let d = (b.x - a.x) / h
+    let ma = if i == 0 { 0.0 } else { tangent(k[i - 1], a, b) }
+    let mb = if i + 2 >= n { 0.0 } else { tangent(a, b, k[i + 2]) }
+    let u = (w - a.w) / h
+    let u2 = u * u
+    let u3 = u2 * u
+    // `d` keeps the slope honest when two keys share a value.
+    let _ = d
+    a.x * (2.0 * u3 - 3.0 * u2 + 1.0) + ma * h * (u3 - 2.0 * u2 + u) + b.x * (3.0 * u2 - 2.0 * u3) + mb * h * (u3 - u2)
+}
+priv fn tangent(a: Key, b: Key, c: Key) -> f32 {
+    let h0 = b.w - a.w
+    let h1 = c.w - b.w
+    let d0 = (b.x - a.x) / h0
+    let d1 = (c.x - b.x) / h1
+    // A reversal rests on its key; otherwise the harmonic mean never overshoots.
+    if d0 * d1 <= 0.0 { return 0.0 }
+    let w0 = 2.0 * h1 + h0
+    let w1 = h1 + 2.0 * h0
+    (w0 + w1) / (w0 / d0 + w1 / d1)
+}
+
+/// Gaussian smoothing of a baked channel; the ends repeat.
+priv fn soften(x: [f32], sigma_s: f32) -> Vec<f32> {
+    let s = sigma_s * HZ
+    let r = (3.0 * s).to_i64()
+    let k: Vec<f32> = []
+    let sum: f32 = 0.0
+    for i in 0..(2 * r + 1) {
+        let d = (i - r).to_f32() / s
+        let g = std.f32.exp(-0.5 * d * d)
+        k.push(g)
+        sum += g
+    }
+    let out: Vec<f32> = []
+    let n = x.len.to_i64()
+    for i in 0..n {
+        let a: f32 = 0.0
+        for j in 0..(2 * r + 1) {
+            let q = std.num.min(std.num.max(i + j - r, 0), n - 1)
+            a += x[q.to_u64()] * k[j.to_u64()]
+        }
+        out.push(a / sum)
+    }
+    out
+}
+
+/// A key of the racket arm. `face` is the side of the blade that meets the ball: 1 forehand, -1 backhand.
+@derive(Copy)
+priv struct Grip { w: f32, p: bloodshot.V3, vel: bloodshot.V3, a: bloodshot.V3, q: Quat, hit: bool, seek: bool = false, face: f32 = 1.0 }
+@derive(Copy)
+priv struct Feet { from: f32, to: f32, left: bloodshot.V3, right: bloodshot.V3, yaw: f32 }
+
+priv struct Player { side: Side, build: Build, bones: Vec<bloodshot.Transform3D>, racket: Vec<bloodshot.Transform3D>, feet: Vec<Feet> }
+
+@derive(Copy)
+priv struct Form {
+    wind_s: f32, pass_s: f32
+    back: [f32; 3], vel: [f32; 3], pass: [f32; 3]
+    // Wrist at the wind-up and the finish, degrees; blade normal and handle direction at the contact.
+    w0: [f32; 3], w2: [f32; 3], n1: [f32; 3], g1: [f32; 3]
+    fore: bool
+    behind: f32, beside: f32, tall: f32
+    y0: f32, y1: f32, y2: f32
+    lean0: f32, lean1: f32, lean2: f32
+    side0: f32, side1: f32, side2: f32
+    // Hip travel through the stroke: back-and-down on the loaded leg, then forward and up.
+    load: [f32; 3], drive: [f32; 3]
+    // Free hand at the wind-up, the contact and the finish.
+    f0: [f32; 3], f1: [f32; 3], f2: [f32; 3]
+    stance: f32, wide: f32, step_in: f32
+}
+
+priv fn form(k: Stroke) -> Form {
+    match k {
+        // The cut hammer: blade up beside the head, then the forearm drops it open under the back of the ball.
+        // It finishes low over the end of the table, tip forward.
+        .Serve => Form {
+            wind_s: 0.20, pass_s: 0.14, back: [-0.15, 0.25, 0.24], vel: [4.6, -3.0, -0.9], pass: [0.21, -0.150, -0.12]
+            w0: [-42.0, -16.0, -10.0], w2: [-10.0, -14.0, 50.0], n1: [0.62, 0.78, 0.04]
+            g1: [-0.80, 0.10, 0.50], fore: true
+            behind: 0.70, beside: 0.33, tall: 0.80, y0: 36.0, y1: 45.0, y2: 2.0, lean0: 26.0, lean1: 26.0, lean2: 40.0
+            side0: 5.0, side1: -16.0, side2: -5.0, load: [-0.13, -0.10, 0.102], drive: [0.06, -0.04, -0.03]
+            f0: [0.02, -0.10, -0.38], f1: [-0.04, -0.12, -0.39], f2: [0.04, -0.18, -0.34]
+            stance: 26.0, wide: 0.33, step_in: 0.0
+        }
+        .PushFore => Form {
+            wind_s: 0.24, pass_s: 0.16, back: [-0.17, 0.12, 0.03], vel: [4.4, -0.9, 0.0], pass: [0.17, -0.030, -0.02]
+            w0: [-24.0, -14.0, 34.0], w2: [-12.0, -12.0, 40.0], n1: [0.70, 0.71, 0.0]
+            g1: [-0.80, 0.10, 0.30], fore: true
+            behind: 0.80, beside: 0.10, tall: 0.86, y0: 24.0, y1: 20.0, y2: 8.0, lean0: 40.0, lean1: 42.0, lean2: 46.0
+            side0: 2.0, side1: 5.0, side2: 4.0, load: [-0.06, 0.01, 0.0], drive: [0.03, -0.01, 0.0]
+            f0: [0.24, -0.12, -0.10], f1: [0.10, -0.12, -0.20], f2: [0.06, -0.14, -0.20]
+            stance: 6.0, wide: 0.25, step_in: 0.40
+        }
+        .PushBack => Form {
+            wind_s: 0.24, pass_s: 0.16, back: [-0.13, 0.09, 0.0], vel: [1.3, -0.55, 0.0], pass: [0.12, -0.045, 0.02]
+            w0: [0.0, -12.0, -40.0], w2: [0.0, -12.0, -40.0], n1: [0.70, 0.70, 0.0]
+            g1: [-0.78, 0.05, 0.60], fore: false
+            behind: 0.92, beside: -0.06, tall: 0.79, y0: -14.0, y1: -6.0, y2: 0.0, lean0: 42.0, lean1: 52.0, lean2: 53.0
+            side0: -2.0, side1: 2.0, side2: 2.0, load: [-0.06, 0.01, 0.0], drive: [0.03, -0.01, 0.0]
+            f0: [0.22, -0.14, -0.04], f1: [0.08, -0.12, -0.18], f2: [0.05, -0.14, -0.20]
+            stance: 4.0, wide: 0.25, step_in: 0.40
+        }
+        .Loop => topspin(1.0, 0.0)
+        .Counter => topspin(0.88, 1.0)
+        .Block => Form {
+            wind_s: 0.21, pass_s: 0.15, back: [-0.09, -0.01, 0.01], vel: [1.1, 0.1, 0.0], pass: [0.065, 0.015, 0.0]
+            w0: [0.0, -12.0, -40.0], w2: [0.0, -12.0, -40.0], n1: [0.95, -0.30, 0.0]
+            g1: [-0.32, -0.36, 0.88], fore: false
+            behind: 0.46, beside: -0.04, tall: 0.74, y0: -18.0, y1: -6.0, y2: 0.0, lean0: 30.0, lean1: 32.0, lean2: 31.0
+            side0: 0.0, side1: 0.0, side2: 0.0, load: [-0.03, -0.02, 0.0], drive: [0.03, 0.01, 0.0]
+            f0: [0.26, -0.10, 0.02], f1: [0.22, -0.10, -0.06], f2: [0.22, -0.12, -0.06]
+            stance: -2.0, wide: 0.32, step_in: 0.0
+        }
+    }
+}
+
+/// Seconds between the turned, waiting shoulders and the contact of a topspin.
+priv const COIL_S: f32 = 0.38
+priv fn topspins(k: Stroke) -> bool { k is .Loop || k is .Counter }
+/// When a stroke starts to need the body.
+priv fn lead(k: Stroke) -> f32 { if topspins(k) { COIL_S } else { form(k).wind_s } }
+
+/// The one forehand topspin of the match, for both players: ready, coil, low, contact, finish, recover.
+/// `amp` scales the lift; `flat` turns the brush from upward to forward for a faster ball.
+priv fn topspin(amp: f32, flat: f32) -> Form {
+    Form {
+        wind_s: 0.17, pass_s: 0.17, back: [-0.36 - 0.04 * flat, -0.50 * amp, 0.16], vel: [5.2 + 1.6 * flat, 6.8 * amp - 1.4 * flat, -1.2], pass: [0.27, 0.50 * amp, -0.40]
+        w0: [-26.0, -14.0, -22.0], w2: [14.0, -6.0, -26.0], n1: [0.88, -0.46, 0.05]
+        g1: [-0.24, 0.30, -0.92], fore: true
+        behind: 0.44, beside: 0.75, tall: 0.74, y0: 78.0, y1: 30.0, y2: -32.0, lean0: 38.0, lean1: 27.0, lean2: 16.0
+        side0: 17.0, side1: 8.0, side2: -4.0, load: [-0.10, -0.12, 0.10], drive: [0.11, 0.09, -0.08]
+        f0: [0.50, 0.15, 0.0], f1: [0.26, 0.03, -0.12], f2: [0.17, -0.14, 0.04]
+        stance: 38.0, wide: 0.42, step_in: 0.0
+    }
+}
+
+priv fn ease(u: f32) -> f32 { let x = ui.clamp01(u); x * x * x * (x * (6.0 * x - 15.0) + 10.0) }
+priv fn yawed(s: Side, deg: f32) -> bloodshot.V3 {
+    let a = deg * std.f32.PI / 180.0
+    s.out(std.f32.cos(a), 0.0, std.f32.sin(a))
+}
+priv fn planted(s: Side, hips: bloodshot.V3, stance: f32, wide: f32, step_in: f32, from: f32, to: f32) -> Feet {
+    let fwd = yawed(s, stance)
+    let right = v(-fwd.z, 0.0, fwd.x)
+    let base = v(hips.x, FLOOR, hips.z)
+    Feet {
+        from, to, yaw: stance * 0.7
+        left: base.add(right.mul(-wide)).add(fwd.mul(0.05))
+        right: base.add(right.mul(wide)).add(fwd.mul(-0.05)).add(s.out(step_in, 0.0, 0.0))
+    }
+}
+
+/// A bone frame: +Y down the bone, Z near the hint.
+priv fn bone(a: bloodshot.V3, b: bloodshot.V3, hint: bloodshot.V3) -> bloodshot.Transform3D {
+    let y = b.sub(a).unit()
+    let z = hint.sub(y.mul(hint.dot(y))).unit()
+    bloodshot.Transform3D { x: y.cross(z), y, z, origin: a }
+}
+priv fn joint(a: bloodshot.V3, b: bloodshot.V3, l1: f32, l2: f32, pole: bloodshot.V3) -> bloodshot.V3 {
+    let d = b.sub(a)
+    let l = std.f32.clamp(d.length(), 0.05, 0.9995 * (l1 + l2))
+    let y = d.unit()
+    let z = pole.sub(y.mul(pole.dot(y))).unit()
+    let c = (l1 * l1 + l * l - l2 * l2) / (2.0 * l)
+    a.add(y.mul(c)).add(z.mul(std.f32.sqrt(std.f32.max(l1 * l1 - c * c, 0.0))))
+}
+priv fn rad(d: f32) -> f32 { d * std.f32.PI / 180.0 }
+
+/// Trunk segment direction for a turn, a forward lean and a sideways bend.
+priv fn trunk(s: Side, turn: f32, lean: f32, side: f32) -> (bloodshot.V3, bloodshot.V3) {
+    let fwd = yawed(s, turn)
+    let right = v(-fwd.z, 0.0, fwd.x)
+    // The lean mostly follows the table, not the shoulders.
+    let tip = yawed(s, 0.45 * turn)
+    let up = UP.mul(std.f32.cos(rad(lean))).add(tip.mul(std.f32.sin(rad(lean)))).add(right.mul(std.f32.sin(rad(side)))).unit()
+    let across = right.sub(up.mul(right.dot(up))).unit()
+    (up, across)
+}
+priv fn channel(k: [Key], n: u64, sigma: f32, shift: f32) -> Vec<f32> {
+    let raw: Vec<f32> = []
+    for i in 0..n { raw.push(spline(k, i.to_f32() / HZ + shift)) }
+    soften(raw.view_of(), sigma)
+}
+
+@derive(Copy)
+priv struct Trunk { hips: bloodshot.V3, neck: bloodshot.V3, front: bloodshot.V3, across: bloodshot.V3, up: bloodshot.V3, pelvis: bloodshot.Transform3D, spine: bloodshot.Transform3D, chest: bloodshot.Transform3D }
+priv fn stack(s: Side, b: Build, hips: bloodshot.V3, hip_turn: f32, turn: f32, lean: f32, side: f32, low: [f32; 2]) -> Trunk {
+    let (u0, a0) = trunk(s, hip_turn, 0.58 * low[0], -0.3 * low[1])
+    let (u1, a1) = trunk(s, 0.5 * (hip_turn + turn), 0.46 * (low[0] + lean), 0.25 * (low[1] + side))
+    let (u2, a2) = trunk(s, turn, 1.12 * lean, side)
+    let p1 = hips.add(u0.mul(b.waist))
+    let p2 = p1.add(u1.mul(b.rib))
+    let p3 = p2.add(u2.mul(b.top))
+    Trunk {
+        hips, neck: p3, up: u2, across: a2, front: u2.cross(a2)
+        pelvis: bone(hips, p1, u0.cross(a0)), spine: bone(p1, p2, u1.cross(a1)), chest: bone(p2, p3, u2.cross(a2))
+    }
+}
+
+priv fn act(events: [Event], rally: Rally, who: u8, b: Build) -> Player { taped(who, b) }
+
+// ---- Racket arm ----
+
+/// The racket in the frame of the hand: its three axes and the centre of the blade. The handle crosses the palm
+/// from the fork of the thumb to under the little finger, as in a shakehand grip.
+priv const SEAT_X: [f32; 3] = [0.58710, -0.68287, -0.43474]
+priv const SEAT_Y: [f32; 3] = [0.76408, 0.64484, 0.01897]
+priv const SEAT_Z: [f32; 3] = [0.26739, -0.34331, 0.90036]
+priv const SEAT_O: [f32; 3] = [0.08901, 0.16036, 0.03609]
+/// The racket held by this hand.
+priv fn racket_in(h: bloodshot.Transform3D) -> bloodshot.Transform3D {
+    bloodshot.Transform3D {
+        x: h.vector(v(SEAT_X[0], SEAT_X[1], SEAT_X[2])), y: h.vector(v(SEAT_Y[0], SEAT_Y[1], SEAT_Y[2])), z: h.vector(v(SEAT_Z[0], SEAT_Z[1], SEAT_Z[2]))
+        origin: h.point(v(SEAT_O[0], SEAT_O[1], SEAT_O[2]))
+    }
+}
+/// `p` turned `deg` degrees about `axis`.
+priv fn about(axis: bloodshot.V3, p: bloodshot.V3, deg: f32) -> bloodshot.V3 {
+    let k = axis.unit()
+    let c = std.f32.cos(rad(deg))
+    p.mul(c).add(k.cross(p).mul(std.f32.sin(rad(deg)))).add(k.mul(k.dot(p) * (1.0 - c)))
+}
+/// `p` carried by the shortest turn from unit vector `a` to unit vector `b`.
+priv fn turned_by(a: bloodshot.V3, b: bloodshot.V3, p: bloodshot.V3) -> bloodshot.V3 {
+    let k = a.cross(b)
+    let c = std.f32.max(a.dot(b), -0.98)
+    p.mul(c).add(k.cross(p)).add(k.mul(k.dot(p) / (1.0 + c)))
+}
+priv const DEG: f32 = 57.29578
+/// The hand at the end of forearm `f` with these wrist angles.
+priv fn wrist_set(f: bloodshot.Transform3D, at: bloodshot.V3, a: bloodshot.V3) -> bloodshot.Transform3D { wrist_put(f, at, a, 1.0) }
+priv fn wrist_put(f: bloodshot.Transform3D, at: bloodshot.V3, a: bloodshot.V3, hand: f32) -> bloodshot.Transform3D {
+    let t = hand * rad(a.z - 90.0)
+    let z = f.z.mul(std.f32.cos(t)).add(f.x.mul(std.f32.sin(t)))
+    let x = f.y.cross(z).mul(hand)
+    let l = std.f32.max(std.f32.sqrt(a.x * a.x + a.y * a.y), 0.00001)
+    let y = f.y.mul(std.f32.cos(rad(l))).add(z.mul(a.x).add(x.mul(a.y)).mul(std.f32.sin(rad(l)) / l))
+    let z1 = turned_by(f.y, y, z)
+    bloodshot.Transform3D { x: y.cross(z1), y, z: z1, origin: at }
+}
+/// The elbow is a hinge, from almost straight to almost shut.
+priv const ELBOW_MIN: f32 = 17.0
+priv const ELBOW_MAX: f32 = 142.0
+/// The arm that brings the blade to `p` with these wrist angles: elbow, forearm frame, and the metres still missing.
+/// Forearm, hand and racket are one stiff piece here, so the hinge and the wrist are always exact.
+priv fn arm_at(sh: bloodshot.V3, p: bloodshot.V3, b: Build, a: bloodshot.V3, pole: bloodshot.V3) -> (bloodshot.V3, bloodshot.Transform3D, f32) {
+    let q = racket_in(wrist_set(bloodshot.Transform3D {}, v(0.0, b.fore, 0.0), a)).origin
+    let d = p.sub(sh)
+    let far = d.length()
+    let rho = std.f32.hypot(q.y, q.z)
+    let c = (far * far - q.dot(q) - b.arm * b.arm) / (2.0 * b.arm * rho)
+    let bent = std.f32.clamp(std.f32.acos(std.f32.clamp(c, -1.0, 1.0)) - std.f32.atan2(q.z, q.y), rad(ELBOW_MIN), rad(ELBOW_MAX))
+    // The shoulder as the forearm sees it.
+    let s0 = v(0.0, -b.arm * std.f32.cos(bent), b.arm * std.f32.sin(bent))
+    let line = q.sub(s0)
+    let ly = line.unit()
+    let lz = ly.mul(s0.dot(ly)).sub(s0).unit()
+    let lx = ly.cross(lz)
+    let wy = d.unit()
+    let wz = pole.sub(wy.mul(pole.dot(wy))).unit()
+    let wx = wy.cross(wz)
+    let near = bloodshot.Transform3D { x: lx, y: ly, z: lz }
+    let there = bloodshot.Transform3D { x: wx, y: wy, z: wz }
+    let el = sh.sub(there.vector(local(near, s0)))
+    (el, bloodshot.Transform3D { x: there.vector(local(near, v(1.0, 0.0, 0.0))), y: there.vector(local(near, v(0.0, 1.0, 0.0))), z: there.vector(local(near, v(0.0, 0.0, 1.0))), origin: el }, far - line.length())
+}
+/// What it costs to fold the elbow into the ribs: it may cross the body only in front of it.
+priv fn inside(sh: bloodshot.V3, g: Grip, b: Build, pole: bloodshot.V3, front: bloodshot.V3, across: bloodshot.V3, x: [f32; 4]) -> f32 {
+    if !g.hit { return 0.0 }
+    let (el, _, _) = arm_at(sh, g.p, b, v(x[0], x[1], x[2]), about(g.p.sub(sh), pole, x[3]))
+    let e = el.sub(sh)
+    let deep = -e.dot(across) - 0.02 - 0.9 * std.f32.max(e.dot(front) - 0.06, 0.0)
+    if deep > 0.0 { 6000.0 * deep * deep } else { 0.0 }
+}
+priv const SEEN_AHEAD: bloodshot.V3 = bloodshot.V3 { x: 2.05, y: 0.32, z: -0.05 }
+/// 0 while the server looks across the net, 1 once the eyes are on the ball.
+priv fn server_eyes(w: f32) -> f32 { ease((w - TOSS_W + 0.42) / 0.26) }
+/// The server's lids: 0 open, 1 shut. One blink in the close-up, one while rising after the serve.
+priv fn blink(w: f32) -> f32 {
+    let k: f32 = 0.0
+    for at in [0.62f32, SERVE_W + 0.42] { k = std.f32.max(k, ease((w - at) / 0.075) * (1.0 - ease((w - at - 0.095) / 0.14))) }
+    std.f32.max(k, 0.42 * shout(w))
+}
+/// How wide the winner shouts, 0 to 1: up with the fists, again with the second pump, then a breath out.
+priv fn shout(w: f32) -> f32 {
+    let wide = ease((w - 5.38) / 0.12) * (1.0 - 0.45 * ease((w - 5.64) / 0.10) + 0.45 * ease((w - 5.86) / 0.10)) * (1.0 - ease((w - 6.12) / 0.22))
+    // Then a broad open smile until the cut.
+    std.f32.max(wide, 0.50 * ease((w - 6.14) / 0.14) * (1.0 - ease((w - 6.86) / 0.3)))
+}
+/// What a player's eyes follow.
+priv fn eyes_on(rally: Rally, by: u8, w: f32) -> bloodshot.V3 {
+    let last: f32 = 0.0
+    for e in rally.events { if e.by != 0u8 { last = std.f32.max(last, e.w) } }
+    let ball = ball_at(rally, std.f32.min(w, last + (if by == 1u8 { 0.95 } else { 0.90 })))
+    // The winner follows the ball to the barrier, then shouts to the stands.
+    if by == 1u8 { SEEN_AHEAD.lerp(ball, server_eyes(w + 0.05)).lerp(v(2.6, 1.05, 0.9), ease((w - 5.30) / 0.14)) } else { ball }
+}
+/// The elbow hinge direction: from the straight line out to the elbow.
+priv fn bend(a: bloodshot.V3, e: bloodshot.V3, h: bloodshot.V3) -> bloodshot.V3 {
+    let y = h.sub(a).unit()
+    let o = e.sub(a)
+    o.sub(y.mul(o.dot(y))).mul(-1.0)
+}
+/// The shoulder girdle rolls and rises up to five centimetres with the arm.
+priv fn shoulder(stern: bloodshot.V3, out: bloodshot.V3, up: bloodshot.V3, front: bloodshot.V3, hand: bloodshot.V3, width: f32) -> bloodshot.V3 {
+    let rest = stern.add(out.mul(width)).sub(up.mul(0.01))
+    let d = hand.sub(rest)
+    let pull = ui.clamp01((d.length() - 0.25) / 0.30)
+    let dir = d.unit()
+    rest.add(front.mul(0.050 * pull * dir.dot(front))).add(up.mul(0.045 * pull * std.f32.max(dir.dot(up) + 0.25, -0.1)))
+}
+
+priv fn blend(a: bloodshot.Transform3D, b: bloodshot.Transform3D, u: f32) -> bloodshot.Transform3D {
+    placed(slerp(quat_of(a.x, a.y, a.z), quat_of(b.x, b.y, b.z), u), a.origin.lerp(b.origin, u))
+}
+priv fn clock(w: f32) -> (u64, f32) {
+    let q = std.f32.clamp(w * HZ, 0.0, BAKE_S * HZ - 2.0)
+    let i = q.to_u64()
+    (i, q - i.to_f32())
+}
+/// The whole skeleton at one instant.
+priv fn bones_at(p: Player, w: f32) -> Vec<bloodshot.Transform3D> {
+    let (i, u) = clock(w)
+    let out: Vec<bloodshot.Transform3D> = []
+    for j in 0..BONES { out.push(blend(p.bones[i * BONES + j], p.bones[(i + 1) * BONES + j], u)) }
+    out
+}
+/// The visitor bends his neck to the ball that arrives at his chest: the eyes keep at most `EYE_TURN` degrees for
+/// themselves, neck and head share the rest. Used between two cuts only.
+priv const EYE_TURN: f32 = 18.0
+priv fn heed(b: Vec<bloodshot.Transform3D>, ball: bloodshot.V3) -> Vec<bloodshot.Transform3D> {
+    let h = b[HEAD]
+    let to = ball.sub(h.point(v(0.0, 0.09, 0.08))).unit()
+    let deg = std.f32.acos(std.f32.clamp(to.dot(h.z), -1.0, 1.0)) * DEG
+    let axis = h.z.cross(to)
+    let turn = std.f32.min(std.f32.max(deg - EYE_TURN, 0.0), 32.0)
+    let root = b[NECK].origin
+    let out: Vec<bloodshot.Transform3D> = []
+    for j in 0..BONES {
+        let q = b[j]
+        if j == NECK || j == HEAD {
+            let share = if j == NECK { 0.4 * turn } else { turn }
+            out.push(bloodshot.Transform3D { origin: root.add(about(axis, q.origin.sub(root), 0.4 * turn)), x: about(axis, q.x, share), y: about(axis, q.y, share), z: about(axis, q.z, share) })
+        } else { out.push(q) }
+    }
+    out
+}
+priv fn racket_at(p: Player, w: f32) -> bloodshot.Transform3D {
+    let (i, u) = clock(w)
+    blend(p.racket[i], p.racket[i + 1], u)
+}

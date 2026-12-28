@@ -1,0 +1,175 @@
+/// The rally. A drone lives beside the ball and chases it; every topspin is seen from low in front of the hitter, close to
+/// the axis of the blade, so that the ball meets the middle of the rubber in the picture. Then the player, then the hall.
+namespace bloodshot.balle_de_match
+
+priv const FLIGHT_S: f32 = 7.2
+/// The ball camera takes over from the serve close-ups here.
+priv const CHASE_AT: f32 = 3.0
+
+priv struct Flightpath {
+    eye: Vec<bloodshot.V3>, aim: Vec<bloodshot.V3>, focal: Vec<f32>, stop: Vec<f32>, focus: Vec<f32>, roll: Vec<f32>
+}
+
+/// Place of the drone beside the ball, and where it looks from the ball: x along the table, y up, z towards the
+/// public. The push falls at 3.84, our loop at 5.51 (nearly frozen), their loop at 6.84.
+@derive(Copy)
+priv struct Seat { t: f32, off: bloodshot.V3, look: bloodshot.V3, focal: f32 }
+priv fn seats() -> Vec<Seat> {
+    [
+        Seat { t: 2.6, off: v(-0.12, 0.12, 0.19), look: v(0.06, 0.055, 0.0), focal: 18.5 }
+        Seat { t: 3.1, off: v(-0.24, 0.13, 0.14), look: v(0.08, 0.055, 0.0), focal: 18.5 }
+        Seat { t: 3.6, off: v(-0.32, 0.12, 0.13), look: v(0.1, 0.055, 0.0), focal: 18.5 }
+        Seat { t: 3.95, off: v(-0.28, 0.13, 0.18), look: v(0.06, 0.055, 0.0), focal: 18.5 }
+        Seat { t: 4.6, off: v(0.1, 0.3, 0.26), look: v(0.0, 0.02, 0.0), focal: 20.0 }
+        Seat { t: 5.2, off: v(0.02, 0.05, 0.37), look: v(0.0, 0.01, 0.0), focal: 40.0 }
+        Seat { t: 5.85, off: v(0.04, 0.055, 0.35), look: v(0.0, 0.01, 0.0), focal: 38.0 }
+        Seat { t: 6.1, off: v(-0.12, 0.075, 0.31), look: v(0.01, 0.015, 0.0), focal: 32.0 }
+        Seat { t: 6.35, off: v(-0.32, 0.1, 0.20), look: v(0.05, 0.035, 0.0), focal: 24.0 }
+        Seat { t: 6.6, off: v(-0.40, 0.09, 0.14), look: v(0.08, 0.055, 0.0), focal: 20.0 }
+        Seat { t: 7.1, off: v(-0.40, 0.09, 0.14), look: v(0.08, 0.055, 0.0), focal: 20.0 }
+    ]
+}
+/// Smooth tracks of a list of seats: place, look, focal length.
+priv struct Rails { x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, lx: Vec<f32>, ly: Vec<f32>, lz: Vec<f32>, focal: Vec<f32> }
+priv fn track(k: [Seat], n: u64, sigma: f32, pick: Seat -> f32) -> Vec<f32> {
+    let keys: Vec<Key> = []
+    for s in k { keys.push(Key { w: s.t, x: pick(s) }) }
+    channel(keys.view_of(), n, sigma, 0.0)
+}
+priv fn rails(k: [Seat], n: u64, sigma: f32) -> Rails {
+    Rails { x: track(k, n, sigma, |s| s.off.x), y: track(k, n, sigma, |s| s.off.y), z: track(k, n, sigma, |s| s.off.z), lx: track(k, n, sigma, |s| s.look.x), ly: track(k, n, sigma, |s| s.look.y), lz: track(k, n, sigma, |s| s.look.z), focal: track(k, n, sigma, |s| s.focal) }
+}
+
+priv fn drone(rally: Rally) -> Flightpath {
+    let n = (FLIGHT_S * HZ).to_u64()
+    let near = rails(seats().view_of(), n, 0.09)
+    let bx: Vec<f32> = []
+    let by: Vec<f32> = []
+    let bz: Vec<f32> = []
+    for i in 0..n {
+        let b = ball_at(rally, world(i.to_f32() / HZ))
+        bx.push(b.x)
+        by.push(b.y)
+        bz.push(b.z)
+    }
+    // The aim holds the ball; the body of the drone is lazier, which gives the chase its weight.
+    let ax = soften(bx.view_of(), 0.025)
+    let ay = soften(by.view_of(), 0.045)
+    let az = soften(bz.view_of(), 0.030)
+    let sx = soften(bx.view_of(), 0.075)
+    let sy = soften(by.view_of(), 0.110)
+    let sz = soften(bz.view_of(), 0.090)
+    let out = Flightpath { eye: [], aim: [], focal: [], stop: [], focus: [], roll: [] }
+    for i in 0..n {
+        let t = i.to_f32() / HZ
+        // The chase runs out over the end of the table and waits there, low, for the visitor's topspin.
+        let k = 1.0 - ease((t - 6.46) / 0.34)
+        let shake = v(std.f32.sin(2.1 * t), std.f32.sin(2.9 * t + 1.0), std.f32.sin(1.7 * t + 2.0)).mul(0.004)
+        let side = v(sx[i] + near.x[i], std.f32.max(sy[i] + near.y[i], 0.11), sz[i] + near.z[i])
+        let eye = v(1.38, 0.14, -0.16).lerp(side, k).add(shake)
+        let ball = v(ax[i], ay[i], az[i])
+        let aim = v(2.27, 0.38, 0.38).lerp(ball.add(v(near.lx[i], near.ly[i], near.lz[i])), k)
+        out.eye.push(eye)
+        out.aim.push(aim)
+        out.focal.push((23.0 + (near.focal[i] - 23.0) * k) * 0.001)
+        out.stop.push(5.0)
+        out.focus.push(std.f32.max(eye.distance(ball), 0.12))
+    }
+    // Banks into its turns like a racing quad.
+    let bank: Vec<f32> = []
+    let h: u64 = 40
+    for i in 0..n {
+        let a = if i > h { i - h } else { 0 }
+        let b = std.num.min(i + h, n - 1)
+        let acc = out.eye[a].add(out.eye[b]).sub(out.eye[i].mul(2.0)).mul(HZ * HZ / (h * h).to_f32())
+        let f = out.aim[i].sub(out.eye[i])
+        let right = v(-f.z, 0.0, f.x).unit()
+        bank.push(std.f32.clamp(acc.dot(right) * 1.6, -14.0, 14.0))
+    }
+    out.roll = soften(bank.view_of(), 0.14)
+    out
+}
+
+/// The push has gone: cut to the top of the hall, then one dive through the beams down to our coiled player.
+priv const CUT_DIVE: f32 = 4.0
+priv const DIVE_S: f32 = 1.05
+/// The brush is done: cut to the ball that spins away.
+priv const CUT_SPIN: f32 = 5.62
+/// The visitor's answer, from the side.
+priv const CUT_COUNTER: f32 = 6.325
+/// Their loop has gone: a turning view from the roof.
+priv const CUT_ROOF: f32 = 6.98
+priv const CUT_WINNER: f32 = 7.50
+/// The ball that nobody will reach: low behind the visitor, it comes past him and past the camera.
+priv const CUT_WIDE: f32 = 7.99
+priv const CUT_JOY: f32 = 9.0
+/// High and wide, the court under the logo.
+priv const CUT_LOGO: f32 = 10.54
+
+priv fn lens(eye: bloodshot.V3, aim: bloodshot.V3, sharp: bloodshot.V3, mm: f32, stop: f32, roll: f32) -> bloodshot.Camera3D {
+    let c = bloodshot.Camera3D.photograph(eye, aim, sharp.sub(eye).dot(aim.sub(eye).unit()), 0.024, 0.001 * mm, stop)
+    bloodshot.Camera3D { roll_deg: roll, blades: 9u32, cats_eye: 0.5, ..c }
+}
+priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
+    let hand = v(std.f32.sin(2.1 * t), std.f32.sin(2.7 * t + 1.0), std.f32.sin(1.6 * t + 2.0)).mul(0.004)
+    if shot >= CUT_DIVE && shot < CUT_SPIN {
+        let u = ui.clamp01((t - CUT_DIVE) / DIVE_S)
+        let k = u * u * (3.0 - 2.0 * u)
+        let k2 = k * k * (3.0 - 2.0 * k)
+        let creep = ease((t - 4.7) / 1.1)
+        // From the side: the ball leaves the blade across the picture, not towards the lens.
+        let low = v(-1.58, 0.15, 0.84).lerp(v(-1.70, 0.13, 0.73), creep)
+        let to = v(-2.00, 0.25, -0.60).lerp(v(-1.98, 0.27, -0.60), creep)
+        let a = v(4.4, 3.3, 3.6)
+        let b = v(1.2, 1.5, 3.3)
+        let eye = a.lerp(b, k).lerp(b.lerp(low, k), k)
+        let aim = v(-1.2, 0.9, -1.4).lerp(to, ease(u * 1.35))
+        return lens(eye.add(hand), aim, aim.lerp(v(-2.07, 0.13, -0.41), k2), 17.0 + (24.0 + 1.0 * creep - 17.0) * k2, 5.0, -13.0 * std.f32.sin(std.f32.PI * u))
+    }
+    if shot >= CUT_COUNTER && shot < CUT_ROOF {
+        let u = (t - CUT_COUNTER) / (CUT_ROOF - CUT_COUNTER)
+        // From the other side of the ball's line: the table on the left, he hits towards it, his face to the lens.
+        let eye = v(1.14, 0.84, 0.96).lerp(v(1.26, 0.82, 0.86), u)
+        return lens(eye.add(hand.mul(0.6)), v(1.98, 0.36, 0.24), v(2.27, 0.27, 0.21), 21.0, 5.6, 4.0 - 4.0 * u)
+    }
+    if shot >= CUT_ROOF && shot < CUT_WINNER {
+        let u = (t - CUT_ROOF) / (CUT_WINNER - CUT_ROOF)
+        let a = 0.55 + 0.65 * u
+        let eye = v(0.25 + 1.5 * std.f32.cos(a), 4.1 - 0.35 * u, 1.5 * std.f32.sin(a))
+        return lens(eye, v(0.12, 0.0, 0.0), v(0.0, 0.0, 0.0), 19.0, 5.6, 10.0 - 14.0 * u)
+    }
+    if shot >= CUT_WINNER && shot < CUT_WIDE {
+        let u = (t - CUT_WINNER) / (CUT_WIDE - CUT_WINNER)
+        let eye = v(-1.93, 0.12, 0.92).lerp(v(-2.03, 0.11, 0.80), u)
+        let aim = v(-2.42, 0.34, -0.50).lerp(v(-2.36, 0.38, -0.50), ease((u - 0.35) / 0.65))
+        return lens(eye.add(hand), aim, v(-2.50, 0.29, -0.30), 25.0, 5.0, 5.0 - 5.0 * u)
+    }
+    if shot >= CUT_WIDE && shot < CUT_JOY {
+        let u = (t - CUT_WIDE) / (CUT_JOY - CUT_WIDE)
+        let eye = v(4.03, -0.05, -1.51).lerp(v(3.93, -0.05, -1.50), u)
+        let aim = v(1.2, 0.06, -0.30)
+        return lens(eye.add(hand), aim, v(2.4, 0.2, -0.3), 24.0, 5.6, -2.0)
+    }
+    if shot >= CUT_JOY && shot < CUT_LOGO {
+        let u = (t - CUT_JOY) / (CUT_LOGO - CUT_JOY)
+        // Beside the glowing racket on the wall; it tilts up and opens with the arms.
+        let up = ease((t - 9.93) / 0.24)
+        let eye = v(-0.36, 0.42, 0.20).lerp(v(-0.56, 0.38, 0.05), 0.7 * u + 0.3 * ease(u))
+        let aim = v(-2.12, 0.27, -0.76).lerp(v(-2.10, 0.42, -0.76), up)
+        return lens(eye.add(hand.mul(1.6)), aim, v(-2.05, 0.6, -0.78), 28.0 - 6.0 * up, 3.5, 2.0 * u)
+    }
+    if shot >= CUT_LOGO {
+        let u = (t - CUT_LOGO) / (FILM_S - CUT_LOGO)
+        return lens(v(0.17, 2.0 + 0.2 * u, 4.8 - 0.1 * u), v(0.17, 1.52 + 0.06 * u, 0.0), v(0.0, 0.0, -0.3), 20.0, 8.0, 0.0)
+    }
+    camera(p, t)
+}
+priv fn camera(p: Flightpath, t: f32) -> bloodshot.Camera3D {
+    let q = std.f32.clamp(t * HZ, 0.0, FLIGHT_S * HZ - 2.0)
+    let i = q.to_u64()
+    let u = q - i.to_f32()
+    let c = bloodshot.Camera3D.photograph(p.eye[i].lerp(p.eye[i + 1], u), p.aim[i].lerp(p.aim[i + 1], u), glide1(p.focus[i], p.focus[i + 1], u), 0.024, glide1(p.focal[i], p.focal[i + 1], u), glide1(p.stop[i], p.stop[i + 1], u))
+    bloodshot.Camera3D { roll_deg: glide1(p.roll[i], p.roll[i + 1], u), blades: 9u32, cats_eye: 0.5, ..c }
+}
+
+priv fn glide1(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }

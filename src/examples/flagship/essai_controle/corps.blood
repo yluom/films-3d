@@ -1,0 +1,604 @@
+/// Bodies: joints, collisions, feet and balance, quality of the movement. Parts three to six of the check.
+/// Angles are measured here from the drawn bones, never read from the numbers that posed them.
+namespace bloodshot.balle_de_match
+
+/// One player sampled every 1/240 s. `film` is the film time of each sample; `clock` is false for picture time.
+pub struct Clip { name: str, p: Player, n: u64, film: Vec<f32>, pace: Vec<f32>, bones: Vec<bloodshot.Transform3D>, racket: Vec<bloodshot.Transform3D>, ball: Vec<bloodshot.V3>, waits: bool, hero: bool }
+pub fn Clip.at(c: Clip, i: u64, j: u64) -> bloodshot.Transform3D { c.bones[i * BONES + j] }
+
+priv fn clip(name: str, p: Player, c: Cast, waits: bool, hero: bool, picture: bool) -> Clip {
+    let span = if waits { MATCH_AT - DARK_AT } else if picture { FILM_S } else { world(FILM_S) }
+    let n = (span / STEP).to_u64()
+    let o = Clip { name: name.clone(), p: Player { side: p.side, build: p.build, bones: [], racket: [], feet: [] }, n, film: [], pace: [], bones: [], racket: [], ball: [], waits, hero }
+    for i in 0..n {
+        let t = STEP * i.to_f32()
+        let w = if picture && !waits { world(t) } else { t }
+        o.film.push(if waits { DARK_AT + t } else if picture { MATCH_AT + t } else { film_of(t) })
+        o.pace.push(if waits { 1.0 } else { (world(o.film[i] - MATCH_AT + 0.004) - world(o.film[i] - MATCH_AT - 0.004)) / 0.008 })
+        for q in bones_at(p, w) { o.bones.push(q) }
+        o.racket.push(racket_at(p, w))
+        o.ball.push(if waits { waiting_ball(w) } else { ball_at(c.rally, w) })
+    }
+    o
+}
+
+// ---- Joints ----
+
+priv fn degrees(a: bloodshot.V3, b: bloodshot.V3) -> f32 { std.f32.atan2(a.cross(b).length(), a.dot(b)) * DEG }
+/// Bend to the palm, bend to the thumb, turn of the forearm from thumb up; `e` is 1 on the right, -1 on the left.
+priv fn wrist_of(f: bloodshot.Transform3D, h: bloodshot.Transform3D, e: f32) -> bloodshot.V3 {
+    let z = turned_by(h.y, f.y, h.z)
+    let turn = e * std.f32.atan2(z.dot(f.x), z.dot(f.z)) * DEG + 90.0
+    if turn > 180.0 { turn -= 360.0 }
+    let out = h.y.sub(f.y.mul(h.y.dot(f.y)))
+    let a = degrees(f.y, h.y)
+    let u = if out.length() > 0.00001 { out.unit() } else { V0 }
+    v(a * u.dot(z), e * a * u.dot(f.y.cross(z)), turn)
+}
+
+priv fn check_joints(mut o: Report, c: Clip) {
+    let who = c.name
+    let b = c.p.build
+    let bind = bind_pose(b)
+    let flat = degrees(bind[SHIN_R].y, bind[FOOT_R].y)
+    let foot = bind[FOOT_R].origin.distance(bind[TOE_R].origin)
+    for i in 0..c.n {
+        let t = c.film[i]
+        let chest = c.at(i, CHEST)
+        let hips = c.at(i, PELVIS)
+        for k in 0..2 {
+            let left = k == 1
+            let e: f32 = if left { -1.0 } else { 1.0 }
+            let d = k * 4
+            let u = c.at(i, ARM_R + d)
+            let f = c.at(i, FORE_R + d)
+            let h = c.at(i, HAND_R + d)
+            // Bones must hold together.
+            o.most("3 bones come apart (arms)", who, "mm", 2.0, 1000.0 * std.f32.max(u.point(v(0.0, b.arm, 0.0)).distance(f.origin), f.point(v(0.0, b.fore, 0.0)).distance(h.origin)), t)
+            let el = std.f32.atan2(-u.y.dot(f.z), u.y.dot(f.y)) * DEG
+            let elbow = if left { "3 elbow bend, free arm" } else { "3 elbow bend, racket arm" }
+            o.most(elbow, who, "deg", 145.0, el, t)
+            o.least(if left { "3 elbow bend at least, free arm" } else { "3 elbow bend at least, racket arm" }, who, "deg", 15.0, el, t)
+            o.most("3 elbow leaves its hinge", who, "deg", 8.0, std.f32.asin(std.f32.clamp(std.f32.abs(u.y.dot(f.x)), 0.0, 1.0)) * DEG, t)
+            let w = wrist_of(f, h, e)
+            o.most(if left { "3 wrist bend, free hand" } else { "3 wrist bend, racket hand" }, who, "deg", 55.0, std.f32.abs(w.x), t)
+            o.most(if left { "3 wrist to the side, free hand" } else { "3 wrist to the side, racket hand" }, who, "deg", 25.0, std.f32.abs(w.y), t)
+            o.most(if left { "3 forearm twist, free arm" } else { "3 forearm twist, racket arm" }, who, "deg", 80.0, std.f32.abs(w.z), t)
+            let holds = left && c.hero && (c.waits || t < film_of(TOSS_W))
+            if holds { o.most("3 wrist of the hand that holds the ball", who, "deg", 15.0, degrees(f.y, h.y), t) }
+            // Shoulder: raised from the side, pulled behind, across the chest, rolled about the arm.
+            let down = chest.y.mul(-1.0)
+            let out = chest.x.mul(-e)
+            let raised = degrees(down, u.y)
+            o.most("3 shoulder raised", who, "deg", 170.0, raised, t)
+            o.most("3 shoulder pulled behind the back", who, "deg", 60.0, std.f32.asin(std.f32.clamp(-u.y.dot(chest.z), -1.0, 1.0)) * DEG, t)
+            if raised > 40.0 && raised < 140.0 { o.most("3 shoulder across the chest", who, "deg", 135.0, std.f32.atan2(u.y.dot(chest.z), u.y.dot(out)) * DEG, t) }
+            if raised < 150.0 {
+                let rest = turned_by(down, u.y, chest.z)
+                let roll = std.f32.atan2(rest.cross(u.z).dot(u.y), rest.dot(u.z)) * DEG
+                o.most("3 shoulder rolled about the arm", who, "deg", 100.0, std.f32.abs(roll), t)
+            }
+            // Leg.
+            let th = c.at(i, THIGH_R + d)
+            let sh = c.at(i, SHIN_R + d)
+            let ft = c.at(i, FOOT_R + d)
+            let toe = c.at(i, TOE_R + d)
+            o.most("3 bones come apart (legs)", who, "mm", 2.0, 1000.0 * std.f32.max(th.point(v(0.0, b.thigh, 0.0)).distance(sh.origin), std.f32.max(sh.point(v(0.0, b.shin, 0.0)).distance(ft.origin), ft.point(v(0.0, foot, 0.0)).distance(toe.origin))), t)
+            let line = ft.origin.sub(th.origin).unit()
+            let knee = sh.origin.sub(th.origin)
+            knee = knee.sub(line.mul(knee.dot(line)))
+            let toes = v(toe.y.x, 0.0, toe.y.z).unit()
+            let bent = degrees(th.y, sh.y)
+            let ahead = knee.dot(toes.add(v(hips.z.x, 0.0, hips.z.z).unit()).unit())
+            o.most("3 knee bend", who, "deg", 140.0, bent, t)
+            o.least("3 knee bends forward only", who, "deg", -2.0, if ahead < 0.0 { -bent } else { bent }, t)
+            if bent > 20.0 {
+                let kn = knee.unit()
+                let tf = toes.sub(line.mul(toes.dot(line))).unit()
+                o.most("3 knee points away from the toes", who, "deg", 40.0, degrees(kn, tf), t)
+            }
+            let ankle = degrees(sh.y, ft.y) - flat
+            o.most("3 ankle bend", who, "deg", 45.0, ankle, t)
+            o.least("3 ankle point", who, "deg", -45.0, ankle, t)
+            let hf = std.f32.atan2(th.y.dot(hips.z), -th.y.dot(hips.y)) * DEG
+            o.most("3 hip bend", who, "deg", 125.0, hf, t)
+            o.least("3 hip stretched back", who, "deg", -30.0, hf, t)
+            let ho = std.f32.asin(std.f32.clamp(th.y.dot(hips.x.mul(-e)), -1.0, 1.0)) * DEG
+            o.most("3 hip opened", who, "deg", 50.0, ho, t)
+            o.least("3 hip crossed", who, "deg", -30.0, ho, t)
+        }
+        let sp = c.at(i, SPINE)
+        let neck = c.at(i, NECK)
+        let head = c.at(i, HEAD)
+        let bends = [degrees(hips.y, sp.y), degrees(sp.y, chest.y), degrees(chest.y, neck.y)]
+        o.most("3 spine: one joint of the back", who, "deg", 35.0, std.f32.max(bends[0], bends[1]), t)
+        let sum = bends[0] + bends[1]
+        if sum > 20.0 { o.most("3 spine: share of the bend taken by one joint", who, "%", 85.0, 100.0 * std.f32.max(bends[0], bends[1]) / sum, t) }
+        o.most("3 neck bend on the chest", who, "deg", 50.0, bends[2], t)
+        // Turns about the length of the trunk.
+        let a = turned_by(hips.y, chest.y, hips.z)
+        o.most("3 spine: turn of the chest on the hips", who, "deg", 55.0, degrees(a, chest.z), t)
+        let g = turned_by(chest.y, head.y, chest.z)
+        o.most("3 neck: head turned from the chest", who, "deg", 80.0, degrees(g, head.z), t)
+        o.most("3 neck: head tipped from the chest", who, "deg", 65.0, degrees(chest.y, head.y), t)
+    }
+    // Turning speed of every joint: child bone in the frame of its parent.
+    let pairs: [(u64, u64, str); 16] = [
+        (PELVIS, SPINE, "3 step in 1/60 s: spine"), (SPINE, CHEST, "3 step in 1/60 s: chest"), (CHEST, NECK, "3 step in 1/60 s: neck"), (NECK, HEAD, "3 step in 1/60 s: head")
+        (CHEST, ARM_R, "3 step in 1/60 s: racket shoulder"), (ARM_R, FORE_R, "3 step in 1/60 s: racket elbow"), (FORE_R, HAND_R, "3 step in 1/60 s: racket wrist and twist")
+        (CHEST, ARM_L, "3 step in 1/60 s: free shoulder"), (ARM_L, FORE_L, "3 step in 1/60 s: free elbow"), (FORE_L, HAND_L, "3 step in 1/60 s: free wrist and twist")
+        (PELVIS, THIGH_R, "3 step in 1/60 s: right hip"), (THIGH_R, SHIN_R, "3 step in 1/60 s: right knee"), (SHIN_R, FOOT_R, "3 step in 1/60 s: right ankle")
+        (PELVIS, THIGH_L, "3 step in 1/60 s: left hip"), (THIGH_L, SHIN_L, "3 step in 1/60 s: left knee"), (SHIN_L, FOOT_L, "3 step in 1/60 s: left ankle")
+    ]
+    for i in 4..c.n {
+        for k in pairs {
+            let was = within(c.at(i - 4, k.0), c.at(i - 4, k.1))
+            let now = within(c.at(i, k.0), c.at(i, k.1))
+            o.most(k.2, who, "deg", 25.0, turn_between(was, now), c.film[i])
+        }
+    }
+}
+/// The axes of `b` seen from `a`.
+priv fn within(a: bloodshot.Transform3D, b: bloodshot.Transform3D) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { x: v(b.x.dot(a.x), b.x.dot(a.y), b.x.dot(a.z)), y: v(b.y.dot(a.x), b.y.dot(a.y), b.y.dot(a.z)), z: v(b.z.dot(a.x), b.z.dot(a.y), b.z.dot(a.z)), origin: V0 }
+}
+
+// ---- Collisions ----
+
+/// Skin points of each bone in its own frame, and the solids of the body: the film's own `lumps`, plus head, forearms
+/// and hands measured on the skin.
+priv struct Shape { skin: Vec<Vec<bloodshot.V3>>, trunk: Vec<Lump>, head: Vec<Lump>, arms: Vec<Lump>, legs: Vec<Lump>, bat: Vec<bloodshot.V3> }
+priv fn slab_of(pts: [bloodshot.V3], bone_at: u64, y0: f32, y1: f32) -> Lump {
+    let lo = v(9.0, 9.0, 9.0)
+    let hi = v(-9.0, -9.0, -9.0)
+    for p in pts {
+        if p.y < y0 || p.y > y1 { continue }
+        lo = v(std.f32.min(lo.x, p.x), std.f32.min(lo.y, p.y), std.f32.min(lo.z, p.z))
+        hi = v(std.f32.max(hi.x, p.x), std.f32.max(hi.y, p.y), std.f32.max(hi.z, p.z))
+    }
+    let side = 0.46 * (hi.x - lo.x)
+    let front = 0.46 * (hi.z - lo.z)
+    // The rounded ends stay inside the measured height.
+    let r = std.f32.min(std.f32.min(side, front), 0.45 * (hi.y - lo.y))
+    Lump { bone: bone_at, y0: lo.y + r, y1: hi.y - r + 0.001, side0: side, side1: side, front0: front, front1: front, ahead: 0.5 * (hi.z + lo.z), out: 0.5 * (hi.x + lo.x) }
+}
+priv fn shape_of(b: Build, who: u8) -> Shape needs { std.sys.Fs } fails { bloodshot.Error } {
+    let f = figure(b, who)?
+    let pts: Vec<Vec<bloodshot.V3>> = []
+    for _j in 0..BONES { pts.push([]) }
+    for i in 0..f.soft.mesh.positions.len() {
+        let j = f.soft.skin.joint[i * 4].to_u64()
+        if j == TWIST_R { j = FORE_R } else if j > TWIST_R { j = FORE_L }
+        if f.soft.skin.weight[i * 4] < 0.55 { continue }
+        pts[j].push(local(f.bind[j], f.soft.mesh.positions[i]))
+    }
+    let head: Vec<Lump> = [slab_of(pts[HEAD].view_of(), HEAD, -0.2, 0.4)]
+    let arms: Vec<Lump> = []
+    for j in [FORE_R, FORE_L] {
+        arms.push(slab_of(pts[j].view_of(), j, 0.0, 0.5 * b.fore))
+        arms.push(slab_of(pts[j].view_of(), j, 0.5 * b.fore, b.fore))
+    }
+    for j in [HAND_R, HAND_L] { arms.push(slab_of(pts[j].view_of(), j, 0.0, 0.3)) }
+    let trunk: Vec<Lump> = []
+    let legs: Vec<Lump> = []
+    for l in lumps(b) {
+        if l.bone == PELVIS || l.bone == SPINE || l.bone == CHEST { trunk.push(l) }
+        else if l.bone == ARM_R || l.bone == ARM_L { arms.push(l) }
+        else if l.bone >= THIGH_R { legs.push(l) }
+    }
+    // A hundred points a bone are enough.
+    let skin: Vec<Vec<bloodshot.V3>> = []
+    for q in pts {
+        let few: Vec<bloodshot.V3> = []
+        let step = std.num.max(q.len() / 110, 1)
+        for i in 0..q.len() { if i % step == 0 { few.push(q[i]) } }
+        skin.push(move few)
+    }
+    let bat: Vec<bloodshot.V3> = [V0]
+    for k in 0..24 {
+        let a = std.f32.TAU * k.to_f32() / 24.0
+        bat.push(v(0.0685 * std.f32.sin(a), 0.072 * std.f32.cos(a), 0.0))
+        if k % 2 == 0 { bat.push(v(0.036 * std.f32.sin(a), 0.038 * std.f32.cos(a), 0.0)) }
+    }
+    for k in 0..6 { bat.push(v(0.0, -0.085 - 0.017 * k.to_f32(), 0.0)) }
+    Shape { skin: move skin, trunk: move trunk, head: move head, arms: move arms, legs: move legs, bat: move bat }
+}
+/// How deep the point `p` with radius `r` lies in the solid, metres; 0 outside.
+priv fn sunk(l: Lump, t: bloodshot.Transform3D, p: bloodshot.V3, r: f32) -> f32 {
+    let d = p.sub(t.origin)
+    let y = d.dot(t.y)
+    let x = d.dot(t.x) - l.out
+    let z = d.dot(t.z) - l.ahead
+    let mid = std.f32.clamp(y, l.y0, l.y1)
+    let u = (mid - l.y0) / (l.y1 - l.y0)
+    let rx = mix(l.side0, l.side1, u) + r
+    let rz = mix(l.front0, l.front1, u) + r
+    let ry = std.f32.min(rx, rz)
+    let e = y - mid
+    let k2 = (x / rx) * (x / rx) + (z / rz) * (z / rz) + (e / ry) * (e / ry)
+    if k2 >= 1.0 { return 0.0 }
+    let k = std.f32.sqrt(k2)
+    let way = v(x, e, z).length()
+    if way < 0.001 { ry } else { way * (1.0 / k - 1.0) }
+}
+/// Deepest point of a cloud in a list of solids. `from` skips the start of the bone, `not` skips a solid's bone.
+priv fn deepest(cloud: [bloodshot.V3], t: bloodshot.Transform3D, r: f32, from: f32, solids: [Lump], c: Clip, i: u64, arm: u64) -> f32 {
+    let worst: f32 = 0.0
+    for l in solids {
+        // `arm` is 0 for every solid, else only those of the arm or leg that starts at that bone.
+        if arm > 0 && (l.bone < arm || l.bone > arm + 3) { continue }
+        let q = c.at(i, l.bone)
+        // Far apart: nothing to test.
+        let reach = q.origin.distance(t.origin)
+        if reach > 0.95 { continue }
+        for p in cloud {
+            if p.y < from { continue }
+            worst = std.f32.max(worst, sunk(l, q, t.point(p), r))
+        }
+    }
+    worst
+}
+/// Distance between two segments, from sixteen steps on the first.
+priv fn between_rods(a: bloodshot.V3, b: bloodshot.V3, p: bloodshot.V3, q: bloodshot.V3) -> f32 {
+    let best: f32 = 9.0
+    let d = q.sub(p)
+    for k in 0..17 {
+        let x = a.lerp(b, k.to_f32() / 16.0)
+        let u = ui.clamp01(x.sub(p).dot(d) / std.f32.max(d.dot(d), 0.000001))
+        best = std.f32.min(best, x.distance(p.add(d.mul(u))))
+    }
+    best
+}
+priv fn in_box(p: bloodshot.V3, lo: bloodshot.V3, hi: bloodshot.V3) -> f32 {
+    if p.x < lo.x || p.x > hi.x || p.y < lo.y || p.y > hi.y || p.z < lo.z || p.z > hi.z { return 0.0 }
+    std.f32.min(std.f32.min(std.f32.min(p.x - lo.x, hi.x - p.x), std.f32.min(p.y - lo.y, hi.y - p.y)), std.f32.min(p.z - lo.z, hi.z - p.z))
+}
+
+priv fn check_hits(mut o: Report, c: Clip, s: Shape) {
+    let who = c.name
+    let none: f32 = -9.0
+    for i in 0..c.n {
+        let t = c.film[i]
+        let bat = c.racket[i]
+        for k in 0..2 {
+            let d = k * 4
+            let hand = c.at(i, HAND_R + d)
+            let fore = c.at(i, FORE_R + d)
+            let arm = c.at(i, ARM_R + d)
+            let hs = s.skin[HAND_R + d].view_of()
+            let fs = s.skin[FORE_R + d].view_of()
+            let other = if k == 0 { ARM_L } else { ARM_R }
+            o.most(if k == 0 { "4 racket hand in the trunk" } else { "4 free hand in the trunk" }, who, "mm", 10.0, 1000.0 * deepest(hs, hand, 0.0, none, s.trunk.view_of(), c, i, 0), t)
+            o.most(if k == 0 { "4 racket hand in the head" } else { "4 free hand in the head" }, who, "mm", 5.0, 1000.0 * deepest(hs, hand, 0.0, none, s.head.view_of(), c, i, 0), t)
+            o.most(if k == 0 { "4 racket hand in the legs" } else { "4 free hand in the legs" }, who, "mm", 10.0, 1000.0 * deepest(hs, hand, 0.0, none, s.legs.view_of(), c, i, 0), t)
+            o.most(if k == 0 { "4 racket hand in the free arm" } else { "4 free hand in the racket arm" }, who, "mm", 8.0, 1000.0 * deepest(hs, hand, 0.0, none, s.arms.view_of(), c, i, other), t)
+            o.most(if k == 0 { "4 racket forearm in the trunk" } else { "4 free forearm in the trunk" }, who, "mm", 12.0, 1000.0 * deepest(fs, fore, 0.0, 0.03, s.trunk.view_of(), c, i, 0), t)
+            o.most(if k == 0 { "4 racket forearm in the head" } else { "4 free forearm in the head" }, who, "mm", 8.0, 1000.0 * deepest(fs, fore, 0.0, none, s.head.view_of(), c, i, 0), t)
+            o.most(if k == 0 { "4 racket forearm in the legs" } else { "4 free forearm in the legs" }, who, "mm", 12.0, 1000.0 * deepest(fs, fore, 0.0, none, s.legs.view_of(), c, i, 0), t)
+            o.most(if k == 0 { "4 racket forearm in the free arm" } else { "4 free forearm in the racket arm" }, who, "mm", 8.0, 1000.0 * deepest(fs, fore, 0.0, none, s.arms.view_of(), c, i, other), t)
+            o.most(if k == 0 { "4 racket upper arm in the trunk" } else { "4 free upper arm in the trunk" }, who, "mm", 25.0, 1000.0 * deepest(s.skin[ARM_R + d].view_of(), arm, 0.0, 0.15, s.trunk.view_of(), c, i, 0), t)
+            // The furniture.
+            let parts = [(ARM_R + d, "4 upper arm in the table or net"), (FORE_R + d, "4 forearm in the table or net"), (HAND_R + d, "4 hand in the table or net"), (THIGH_R + d, "4 thigh in the table or net"), (SHIN_R + d, "4 shin in the table or net")]
+            for m in parts {
+                let q = c.at(i, m.0)
+                let deep: f32 = 0.0
+                if std.f32.abs(q.origin.x) < 1.95 {
+                    for p in s.skin[m.0] {
+                        let w = q.point(p)
+                        deep = std.f32.max(deep, in_box(w, v(-LONG, -0.084, -WIDE), v(LONG, 0.0, WIDE)))
+                        deep = std.f32.max(deep, in_box(w, v(-0.02, -0.05, -NET_Z - 0.02), v(0.02, NET_H, NET_Z + 0.02)))
+                    }
+                }
+                o.most(m.1, who, "mm", 2.0, deep * 1000.0, t)
+            }
+        }
+        let rs = s.bat.view_of()
+        o.most("4 racket in the trunk", who, "mm", 3.0, 1000.0 * deepest(rs, bat, BLADE, none, s.trunk.view_of(), c, i, 0), t)
+        o.most("4 racket in the head", who, "mm", 0.5, 1000.0 * deepest(rs, bat, BLADE, none, s.head.view_of(), c, i, 0), t)
+        o.most("4 racket in the legs", who, "mm", 3.0, 1000.0 * deepest(rs, bat, BLADE, none, s.legs.view_of(), c, i, 0), t)
+        o.most("4 racket in the free arm", who, "mm", 0.5, 1000.0 * deepest(rs, bat, BLADE, none, s.arms.view_of(), c, i, ARM_L), t)
+        // Room between the two arms, axis to axis.
+        let (fl, hl, fr, hr) = (c.at(i, FORE_L), c.at(i, HAND_L), c.at(i, FORE_R), c.at(i, HAND_R))
+        let tip = hl.point(v(0.0, 0.16, 0.0))
+        o.least("4 room between the forearms and hands", who, "mm", 75.0, 1000.0 * between_rods(fl.origin, tip, fr.origin, hr.point(v(0.0, 0.08, 0.0))), t)
+        o.least("4 room between free arm and blade", who, "mm", 90.0, 1000.0 * between_rods(fl.origin, tip, bat.point(v(0.0, -0.07, 0.0)), bat.point(v(0.0, 0.07, 0.0))), t)
+        // Its own arm: the forearm and the upper arm, not the hand that holds it.
+        let own: f32 = 0.0
+        for l in s.arms { if l.bone == FORE_R || l.bone == ARM_R { for p in rs { if p.y > -0.08 { own = std.f32.max(own, sunk(l, c.at(i, l.bone), bat.point(p), BLADE)) } } } }
+        o.most("4 racket in its own arm", who, "mm", 0.5, own * 1000.0, t)
+        let table: f32 = 0.0
+        for p in rs {
+            let w = bat.point(p)
+            // The edge of the blade has its own thickness.
+            table = std.f32.max(table, in_box(w, v(-LONG - BLADE, -0.084, -WIDE - BLADE), v(LONG + BLADE, BLADE * std.f32.abs(bat.z.y) + 0.003, WIDE + BLADE)))
+            table = std.f32.max(table, in_box(w, v(-0.01, 0.0, -NET_Z), v(0.01, NET_H, NET_Z)))
+        }
+        o.most("4 racket in the table or the net", who, "mm", 0.5, table * 1000.0, t)
+        let legs = std.f32.max(deepest(s.skin[THIGH_R].view_of(), c.at(i, THIGH_R), 0.0, 0.20, s.legs.view_of(), c, i, THIGH_L), std.f32.max(deepest(s.skin[SHIN_R].view_of(), c.at(i, SHIN_R), 0.0, none, s.legs.view_of(), c, i, THIGH_L), deepest(s.skin[FOOT_R].view_of(), c.at(i, FOOT_R), 0.0, none, s.legs.view_of(), c, i, THIGH_L)))
+        o.most("4 one leg in the other", who, "mm", 10.0, legs * 1000.0, t)
+        // The ball against the body. In the serving palm it must lie on the skin, neither in it nor above it.
+        let q = c.ball[i]
+        let held = c.hero && (c.waits || t < film_of(TOSS_W))
+        if held {
+            let hand = c.at(i, HAND_L)
+            let near: f32 = 9.0
+            for p in s.skin[HAND_L] { near = std.f32.min(near, hand.point(p).distance(q)) }
+            o.least("4 ball sunk in the palm", who, "mm", -6.0, (near - DRAWN) * 1000.0, t)
+            o.most("4 ball floats over the palm", who, "mm", 6.0, (near - DRAWN) * 1000.0, t)
+            let was = c.at(std.num.max(i, 1) - 1, HAND_L)
+            if i > 0 { o.most("4 ball slides on the palm", who, "mm/s", 80.0, local(hand, q).distance(local(was, c.ball[i - 1])) * 1000.0 / STEP, t) }
+        }
+        let body: f32 = 0.0
+        let one: [bloodshot.V3; 1] = [V0]
+        let at = bloodshot.Transform3D.at(q)
+        body = std.f32.max(body, std.f32.max(deepest(one, at, DRAWN, none, s.trunk.view_of(), c, i, 0), std.f32.max(deepest(one, at, DRAWN, none, s.head.view_of(), c, i, 0), deepest(one, at, DRAWN, none, s.legs.view_of(), c, i, 0))))
+        for l in s.arms { if !(held && (l.bone == HAND_L || l.bone == FORE_L)) { body = std.f32.max(body, sunk(l, c.at(i, l.bone), q, DRAWN)) } }
+        // Just after the toss the palm is still under the ball.
+        if !(c.hero && !c.waits && std.f32.abs(t - film_of(TOSS_W)) < 0.10) { o.most("4 ball in a body", who, "mm", 2.0, body * 1000.0, t) }
+    }
+}
+
+// ---- Feet and balance ----
+
+/// Shares of the weight and distances of the joints, as in the tables of Winter.
+priv fn weight_at(c: Clip, i: u64) -> bloodshot.V3 {
+    let sum = V0
+    let all: f32 = 0.0
+    let (hips, sp, chest, neck, head) = (c.at(i, PELVIS), c.at(i, SPINE), c.at(i, CHEST), c.at(i, NECK), c.at(i, HEAD))
+    let put = [(hips.origin.lerp(sp.origin, 0.3), 0.142f32), (sp.origin.lerp(chest.origin, 0.5), 0.139f32), (chest.origin.lerp(neck.origin, 0.45), 0.216f32), (head.point(v(0.0, 0.06, 0.03)), 0.081f32), (c.racket[i].point(v(0.0, -0.04, 0.0)), 0.0024f32)]
+    for p in put { sum = sum.add(p.0.mul(p.1)); all += p.1 }
+    let b = c.p.build
+    for k in 0..2 {
+        let d = k * 4
+        let parts = [(ARM_R + d, 0.436 * b.arm, 0.028f32), (FORE_R + d, 0.430 * b.fore, 0.016f32), (HAND_R + d, 0.08f32, 0.006f32), (THIGH_R + d, 0.433 * b.thigh, 0.100f32), (SHIN_R + d, 0.433 * b.shin, 0.0465f32), (FOOT_R + d, 0.5 * b.ball, 0.0145f32)]
+        for p in parts { sum = sum.add(c.at(i, p.0).point(v(0.0, p.1, 0.0)).mul(p.2)); all += p.2 }
+    }
+    sum.mul(1.0 / all)
+}
+/// Eight points of one sole on the floor plane of the bind pose, in the frames of the foot and of the toes.
+priv fn soles(b: Build) -> Vec<(u64, bloodshot.V3)> {
+    let bind = bind_pose(b)
+    let an = bind[FOOT_R].origin
+    let out: Vec<(u64, bloodshot.V3)> = []
+    for z in [-0.030f32, 0.030] { out.push((0, local(bind[FOOT_R], v(an.x - 0.085, 0.0, an.z + z)))) }
+    for z in [-0.040f32, 0.042] { out.push((0, local(bind[FOOT_R], v(an.x + b.ball - 0.005, 0.0, an.z + z)))) }
+    for z in [-0.030f32, 0.025] { out.push((1, local(bind[TOE_R], v(an.x + b.ball + 0.050, 0.0, an.z + z)))) }
+    out
+}
+priv fn check_feet(mut o: Report, c: Clip, log: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    let who = c.name
+    let marks = soles(c.p.build)
+    let com: Vec<bloodshot.V3> = []
+    for i in 0..c.n { com.push(weight_at(c, i)) }
+    // 25 ms each way, twice, before looking for forces.
+    for _pass in 0..2 {
+        let calm: Vec<bloodshot.V3> = []
+        for i in 0..c.n {
+            let s = V0
+            let m: f32 = 0.0
+            for j in 0..13 { if i + j >= 6 && i + j - 6 < c.n { s = s.add(com[i + j - 6]); m += 1.0 } }
+            calm.push(s.mul(1.0 / m))
+        }
+        com = move calm
+    }
+    let start: [Option<(bloodshot.V3, bloodshot.V3)>; 2] = [.None, .None]
+    let last_ball = [V0, V0]
+    let last_heel = [V0, V0]
+    let last_low: [f32; 2] = [9.0, 9.0]
+    let air: f32 = 0.0
+    let next: f32 = 0.0
+    if log { std.sys.Stdio.eprintln("weight of $who: film s, share on the left and right foot, pressure point outside the feet in cm, vertical push in body weights") }
+    for i in 0..c.n {
+        let t = c.film[i]
+        let floor_pts: Vec<bloodshot.V3> = []
+        let mids = [V0, V0]
+        let down = [false, false]
+        let low: f32 = 9.0
+        for k in 0..2 {
+            let least: f32 = 9.0
+            let ball_low: f32 = 9.0
+            let heel_low: f32 = 9.0
+            let ball_p = V0
+            let heel_p = V0
+            for m in 0..marks.len() {
+                let (toe, q) = marks[m]
+                let e: f32 = if k == 0 { 1.0 } else { -1.0 }
+                let p = c.at(i, FOOT_R + toe + 4 * k).point(v(e * q.x, q.y, q.z))
+                let h = p.y - FLOOR
+                least = std.f32.min(least, h)
+                if m < 2 { heel_low = std.f32.min(heel_low, h); heel_p = heel_p.add(p.mul(0.5)) } else if m < 4 { ball_low = std.f32.min(ball_low, h); ball_p = ball_p.add(p.mul(0.5)) }
+                if h < 0.015 { floor_pts.push(p); down[k] = true }
+            }
+            low = std.f32.min(low, least)
+            mids[k] = heel_p.lerp(ball_p, 0.6)
+            o.least("5 sole under the floor", who, "mm", -5.0, least * 1000.0, t)
+            let now_low = std.f32.min(ball_low, heel_low)
+            if i > 0 && now_low < 0.006 && last_low[k] < 0.006 {
+                let a = v(ball_p.x - last_ball[k].x, 0.0, ball_p.z - last_ball[k].z).length()
+                let b = v(heel_p.x - last_heel[k].x, 0.0, heel_p.z - last_heel[k].z).length()
+                o.most(if k == 0 { "5 right foot: speed on the floor" } else { "5 left foot: speed on the floor" }, who, "m/s", 0.45, std.f32.min(a, b) / STEP, t)
+            }
+            last_low[k] = now_low
+            last_ball[k] = ball_p
+            last_heel[k] = heel_p
+            // A planted foot turns on its ball or on its heel; one of the two stays where it is.
+            if std.f32.min(ball_low, heel_low) > 0.006 { start[k] = .None } else {
+                match start[k] {
+                    .Some(s) => {
+                        let a = v(ball_p.x - s.0.x, 0.0, ball_p.z - s.0.z).length()
+                        let b = v(heel_p.x - s.1.x, 0.0, heel_p.z - s.1.z).length()
+                        let slid = if ball_low > 0.006 { b } else if heel_low > 0.006 { a } else { std.f32.min(a, b) }
+                        o.most(if k == 0 { "5 right foot slides while planted" } else { "5 left foot slides while planted" }, who, "mm", 10.0, slid * 1000.0, t)
+                    }
+                    .None => { start[k] = .Some((ball_p, heel_p)) }
+                }
+            }
+        }
+        air = if floor_pts.len() == 0 { air + STEP } else { 0.0 }
+        o.most("5 both feet off the floor", who, "s", 0.25, air, t)
+        o.most("5 body hangs over the floor", who, "mm", 80.0, low * 1000.0, t)
+        let h: u64 = 8
+        if i < h || i + h >= c.n { continue }
+        let s = STEP * h.to_f32()
+        let acc = com[i - h].add(com[i + h]).sub(com[i].mul(2.0)).mul(1.0 / (s * s))
+        let speed = com[i + h].sub(com[i - h]).mul(0.5 / s)
+        let push = (9.81 + acc.y) / 9.81
+        let up = com[i].y - FLOOR
+        let press = v(com[i].x - acc.x * up / std.f32.max(9.81 + acc.y, 2.0), 0.0, com[i].z - acc.z * up / std.f32.max(9.81 + acc.y, 2.0))
+        let still = v(com[i].x, 0.0, com[i].z)
+        // Counted for the force that is really there: in a hop the pressure point means nothing.
+        let outside = beyond(floor_pts.view_of(), press) * 100.0 * std.f32.clamp(push, 0.0, 1.0)
+        if floor_pts.len() > 0 {
+            if v(speed.x, 0.0, speed.z).length() < 0.10 && v(acc.x, 0.0, acc.z).length() < 0.8 { o.most("5 standing: centre of mass outside the feet", who, "cm", 2.0, beyond(floor_pts.view_of(), still) * 100.0, t) }
+            o.most("5 moving: pressure point outside the feet", who, "cm", 20.0, outside, t)
+            if push > 0.4 { o.most("5 grip asked from the soles (side force over weight)", who, "", 1.2, v(acc.x, 0.0, acc.z).length() / std.f32.max(9.81 + acc.y, 2.0), t) }
+        }
+        o.most("5 push of the legs", who, "g", 3.0, push, t)
+        o.least("5 push of the legs at least", who, "g", 0.0, push, t)
+        // How the two legs share the weight.
+        if log && t >= next {
+            next = t + 0.25
+            let line = v(mids[0].x - mids[1].x, 0.0, mids[0].z - mids[1].z)
+            let right = if down[0] && !down[1] { 1.0 } else if down[1] && !down[0] { 0.0 } else { ui.clamp01(v(press.x - mids[1].x, 0.0, press.z - mids[1].z).dot(line) / std.f32.max(line.dot(line), 0.0001)) }
+            std.sys.Stdio.eprintln("  ${fix(t, 2)}  L ${fix(100.0 * (1.0 - right), 0)} %  R ${fix(100.0 * right, 0)} %  ${fix(outside, 1)} cm  ${fix(push, 2)}${if floor_pts.len() == 0 { "  (in the air)" } else if !down[0] { "  (right foot up)" } else if !down[1] { "  (left foot up)" } else { "" }}")
+        }
+    }
+}
+/// Distance from `p` to the convex hull of points on the floor; 0 inside.
+priv fn beyond(pts: [bloodshot.V3], p: bloodshot.V3) -> f32 {
+    if pts.len == 0 { return 0.0 }
+    // Farthest separating direction, one degree at a time: exact enough and safe for flat hulls.
+    let worst: f32 = 0.0
+    for k in 0..180 {
+        let a = std.f32.TAU * k.to_f32() / 180.0
+        let d = v(std.f32.cos(a), 0.0, std.f32.sin(a))
+        let far: f32 = -1000.0
+        for q in pts { far = std.f32.max(far, q.dot(d)) }
+        worst = std.f32.max(worst, p.dot(d) - far)
+    }
+    worst
+}
+
+// ---- Quality of the movement ----
+
+@derive(Copy)
+priv struct Track2 { bone: u64, at: f32, quick: f32, jolt: f32 }
+priv fn check_flow(mut o: Report, c: Clip) {
+    let who = c.name
+    let names = ["pelvis", "chest", "head", "racket hand", "free hand", "racket elbow", "free elbow", "right knee", "left knee"]
+    let what = [Track2 { bone: PELVIS, at: 0.0, quick: 45.0, jolt: 2500.0 }, Track2 { bone: CHEST, at: 0.10, quick: 60.0, jolt: 4000.0 }, Track2 { bone: HEAD, at: 0.09, quick: 60.0, jolt: 4000.0 }, Track2 { bone: HAND_R, at: 0.08, quick: 450.0, jolt: 40000.0 }, Track2 { bone: HAND_L, at: 0.08, quick: 200.0, jolt: 15000.0 }, Track2 { bone: FORE_R, at: 0.0, quick: 300.0, jolt: 20000.0 }, Track2 { bone: FORE_L, at: 0.0, quick: 120.0, jolt: 9000.0 }, Track2 { bone: SHIN_R, at: 0.0, quick: 120.0, jolt: 9000.0 }, Track2 { bone: SHIN_L, at: 0.0, quick: 120.0, jolt: 9000.0 }]
+    for k in 0..what.len {
+        let m = what[k]
+        let p: Vec<bloodshot.V3> = []
+        for i in 0..c.n { p.push(c.at(i, m.bone).point(v(0.0, m.at, 0.0))) }
+        let name = names[k]
+        let quick = "6 acceleration: $name"
+        let jolt = "6 jerk: $name"
+        for i in 4..(c.n - 4) {
+            // Steps of 1/120 s: finer ones only show the rounding of the numbers.
+            let h = STEP * 2.0
+            let a = p[i - 2].add(p[i + 2]).sub(p[i].mul(2.0)).mul(1.0 / (h * h))
+            let j = p[i + 4].sub(p[i + 2].mul(2.0)).add(p[i - 2].mul(2.0)).sub(p[i - 4]).mul(0.5 / (h * h * h))
+            o.most(quick, who, "m/s2", m.quick, a.length(), c.film[i])
+            o.most(jolt, who, "m/s3", m.jolt, j.length(), c.film[i])
+        }
+    }
+}
+/// On the clock of the picture: jumps between samples, and parts that stand still like wax.
+priv fn check_picture(mut o: Report, c: Clip) {
+    let who = c.name
+    let names = ["pelvis", "chest", "head", "racket hand", "free hand", "racket elbow", "free elbow", "right knee", "left knee"]
+    let bones: [(u64, f32); 9] = [(PELVIS, 0.0), (CHEST, 0.1), (HEAD, 0.12), (HAND_R, 0.08), (HAND_L, 0.08), (FORE_R, 0.0), (FORE_L, 0.0), (SHIN_R, 0.0), (SHIN_L, 0.0)]
+    for k in 0..bones.len {
+        let p: Vec<bloodshot.V3> = []
+        for i in 0..c.n { p.push(c.at(i, bones[k].0).point(v(0.0, bones[k].1, 0.02))) }
+        let still = "6 frozen for 0.7 s: ${names[k]}"
+        for i in 2..(c.n - 2) {
+            let d = p[i + 1].sub(p[i]).length()
+            let near = std.f32.max(p[i].sub(p[i - 1]).length(), p[i + 2].sub(p[i + 1]).length())
+            o.most("6 jump between two samples of the picture", who, "mm", 6.0, std.f32.max(d - 1.6 * near, 0.0) * 1000.0, c.film[i])
+        }
+        let run: u64 = 168
+        for i in 0..(c.n - run) {
+            if i % 6 != 0 { continue }
+            // Slow motion is meant to hold still.
+            let slow = false
+            let far: f32 = 0.0
+            for j in 0..(run / 4) {
+                if c.pace[i + 4 * j] < 0.35 { slow = true }
+                far = std.f32.max(far, p[i + 4 * j].distance(p[i]))
+            }
+            if slow { continue }
+            o.least(still, who, "mm", 0.3, far * 1000.0, c.film[i + run / 2])
+        }
+    }
+}
+
+/// The serving arm from the start of the match to 3 s: one calm gesture, and a ball that leaves as the palm moves.
+priv fn check_toss(mut o: Report, c: Clip) {
+    let who = c.name
+    let last = (3.0 / STEP).to_u64()
+    let palm: Vec<bloodshot.V3> = []
+    for i in 0..(last + 12) { palm.push(c.at(i, HAND_L).point(v(0.005, 0.092, 0.0460))) }
+    let first = local(c.at(0, HAND_L), c.ball[0])
+    let speed: Vec<f32> = [0.0]
+    for i in 1..(last + 8) { speed.push(palm[i + 1].distance(palm[i - 1]) * 0.5 / STEP) }
+    for i in 4..last {
+        let w = STEP * i.to_f32()
+        let t = c.film[i]
+        if w <= TOSS_W {
+            o.most("7 toss: palm away from flat", who, "deg", 10.0, degrees(c.at(i, HAND_L).z, UP), t)
+            o.most("7 toss: ball moves in the palm", who, "mm", 1.0, local(c.at(i, HAND_L), c.ball[i]).distance(first) * 1000.0, t)
+        }
+        if std.f32.abs(w - TOSS_W) <= 0.5 * STEP {
+            let hand = palm[i + 1].sub(palm[i - 1]).mul(0.5 / STEP)
+            let ball = c.ball[i + 1].sub(c.ball[i - 1]).mul(0.5 / STEP)
+            o.most("7 toss: ball leaves faster or slower than the palm", who, "m/s", 0.05, hand.distance(ball), t)
+        }
+        let elbow: Vec<f32> = []
+        let wrist: Vec<bloodshot.V3> = []
+        for k in 0..3 {
+            let j = i + 4 * k - 4
+            elbow.push(degrees(c.at(j, ARM_L).y, c.at(j, FORE_L).y))
+            wrist.push(wrist_of(c.at(j, FORE_L), c.at(j, HAND_L), -1.0))
+        }
+        let h = 4.0 * STEP
+        o.most("7 toss arm: elbow, change of turning speed", who, "rad/s2", 250.0, std.f32.abs(elbow[0] - 2.0 * elbow[1] + elbow[2]) / (h * h * DEG), t)
+        o.most("7 toss arm: wrist, change of turning speed", who, "rad/s2", 250.0, wrist[0].sub(wrist[1].mul(2.0)).add(wrist[2]).length() / (h * h * DEG), t)
+        // 60 ms are 14 samples; a hand almost at rest has no direction.
+        if i > 18 && speed[i] > 0.8 && speed[i - 14] > 0.8 {
+            o.most("7 toss arm: turn of the path in 60 ms", who, "deg", 45.0, degrees(palm[i + 1].sub(palm[i - 1]), palm[i - 13].sub(palm[i - 15])), t)
+        }
+    }
+    // The lift, from the lowest point until the hand has lost half its speed: up once and down once. The arm opens next.
+    let low: u64 = 1
+    for i in 1..(TOSS_W / STEP).to_u64() { if palm[i].y < palm[low].y { low = i } }
+    let peaks: f32 = 0.0
+    let top: f32 = 0.0
+    let i = low + 3
+    while i < last && (i < (TOSS_W / STEP).to_u64() || speed[i] > 0.5 * top) {
+        top = std.f32.max(top, speed[i])
+        if speed[i] >= speed[i - 2] && speed[i] > speed[i + 2] && speed[i] > speed[i - 1] && speed[i] >= speed[i + 1] { peaks += 1.0 }
+        i += 1
+    }
+    o.most("7 toss: peaks of hand speed in the lift", who, "", 1.0, peaks, c.film[low])
+}
+
+priv fn check_bodies(mut o: Report, c: Cast) needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
+    let b = c.left.build
+    let home = shape_of(b, 1u8)?
+    let away = shape_of(c.right.build, 2u8)?
+    for k in 0..4 {
+        let name = ["home", "visitor", "home0", "visitor0"][k]
+        let waits = k >= 2
+        let p = if k == 0 { c.left } else if k == 1 { c.right } else if k == 2 { c.wait1 } else { c.wait2 }
+        let hero = k % 2 == 0
+        let real = clip(name, p, c, waits, hero, false)
+        check_joints(mut o, real)
+        check_hits(mut o, real, if hero { home } else { away })
+        check_feet(mut o, real, true)
+        check_flow(mut o, real)
+        if hero && !waits { check_toss(mut o, real) }
+        if waits { check_picture(mut o, real) } else { check_picture(mut o, clip(name, p, c, waits, hero, true)) }
+    }
+}

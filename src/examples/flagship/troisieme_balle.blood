@@ -1,0 +1,954 @@
+/// Troisieme balle. A competitive table tennis point: high-toss short serve, short return, short push,
+/// long push, pivot forehand loop, block, loop, counter-loop, winner. Two jointed players, real ball flight.
+/// One scene unit is a metre, the table top is y = 0. Spin, drag and bounce friction shape every flight.
+namespace bloodshot.troisieme_balle
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv const R: f32 = 0.020
+priv const DRAWN: f32 = 0.027 // The picture gets a slightly bigger ball than the physics.
+priv const LONG: f32 = 1.37
+priv const WIDE: f32 = 0.7625
+priv const FLOOR: f32 = -0.76
+priv const FILM_S: f32 = 10.0
+priv const CREAM: ui.Color = ui.Color.srgb(255u8, 246u8, 228u8, 1.0)
+priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
+
+// Film time to world time. Real speed, except around the opening loop.
+priv const SLOW: f32 = 0.11
+priv const S0: f32 = 3.56
+priv const S1: f32 = 3.72
+priv const S2: f32 = 5.02
+priv const S3: f32 = 5.32
+priv fn area(t: f32, a: f32, b: f32, from: f32, to: f32) -> f32 {
+    let x = std.f32.clamp(t - a, 0.0, b - a)
+    from * x + (to - from) * x * x / (2.0 * (b - a))
+}
+priv fn world(t: f32) -> f32 {
+    std.f32.min(t, S0) + area(t, S0, S1, 1.0, SLOW) + area(t, S1, S2, SLOW, SLOW)
+        + area(t, S2, S3, SLOW, 1.0) + std.f32.max(t - S3, 0.0)
+}
+
+// Ball flight: drag, Magnus lift, and a bounce that trades spin for speed.
+@derive(Copy)
+priv struct Flight { p: bloodshot.V3, u: bloodshot.V3, s: bloodshot.V3 }
+priv const DT: f32 = 0.001
+
+priv fn fly(b: Flight) -> Flight {
+    let a = v(0.0, -9.81, 0.0).add(b.u.mul(-0.126 * b.u.length())).add(b.s.cross(b.u).mul(0.0022))
+    let u = b.u.add(a.mul(DT))
+    Flight { p: b.p.add(b.u.add(u).mul(0.5 * DT)), u, s: b.s }
+}
+
+priv fn bounce(b: Flight, floor: f32) -> Flight {
+    let down = -b.u.y
+    let slip = v(b.u.x, 0.0, b.u.z).add(b.s.cross(v(0.0, -R, 0.0)))
+    let j = v(-0.4 * slip.x, 0.0, -0.4 * slip.z)
+    let most = 0.25 * 1.88 * down
+    let l = j.length()
+    if l > most { j = j.mul(most / l) }
+    Flight { p: v(b.p.x, floor + R, b.p.z), u: v(b.u.x + j.x, 0.88 * down, b.u.z + j.z), s: b.s.add(v(0.0, -1.0, 0.0).cross(j).mul(1.5 / R)) }
+}
+
+@derive(Copy)
+priv enum Stroke { Serve, PushFore, PushBack, Loop, Block, Counter }
+
+/// One shot: where it lands, how long that takes, spin in turns per second, time until the next contact.
+@derive(Copy)
+priv struct Leg { stroke: Stroke, x: f32, z: f32, land_s: f32, spin: bloodshot.V3, next_s: f32 }
+
+priv fn point() -> Vec<Leg> {
+    [
+        Leg { stroke: .Serve, x: -1.05, z: -0.50, land_s: 0.110, spin: v(-10.0, -25.0, 30.0), next_s: 0.72 }
+        Leg { stroke: .PushFore, x: -0.40, z: -0.42, land_s: 0.39, spin: v(0.0, 0.0, -22.0), next_s: 0.55 }
+        Leg { stroke: .PushBack, x: 0.42, z: -0.20, land_s: 0.36, spin: v(0.0, 0.0, 22.0), next_s: 0.53 }
+        Leg { stroke: .PushFore, x: -1.12, z: -0.50, land_s: 0.37, spin: v(0.0, 0.0, -45.0), next_s: 0.60 }
+        Leg { stroke: .Loop, x: 1.02, z: 0.46, land_s: 0.33, spin: v(0.0, -15.0, -95.0), next_s: 0.40 }
+        Leg { stroke: .Block, x: -0.92, z: 0.50, land_s: 0.31, spin: v(0.0, 0.0, 12.0), next_s: 0.45 }
+        Leg { stroke: .Loop, x: 1.10, z: -0.48, land_s: 0.33, spin: v(0.0, 15.0, -105.0), next_s: 0.46 }
+        Leg { stroke: .Counter, x: -1.05, z: 0.0, land_s: 0.36, spin: v(0.0, 10.0, 100.0), next_s: 0.48 }
+        Leg { stroke: .Counter, x: 1.12, z: 0.60, land_s: 0.21, spin: v(0.0, 0.0, -90.0), next_s: 1.3 }
+    ]
+}
+
+priv const SERVE_W: f32 = 1.35
+priv const TOSS_W: f32 = 0.42
+priv const TOSS: bloodshot.V3 = bloodshot.V3 { x: -1.50, y: 0.22, z: -0.62 }
+priv const SERVE_P: bloodshot.V3 = bloodshot.V3 { x: -1.55, y: 0.30, z: -0.56 }
+
+@derive(Copy)
+priv struct Event { w: f32, p: bloodshot.V3, by: u8, stroke: Stroke, speed: f32 } // by: 0 table, 1 left, 2 right
+
+priv struct Rally { path: Vec<bloodshot.V3>, turn: Vec<bloodshot.V3>, events: Vec<Event> }
+
+/// Aim each shot by shooting: fly it, look at the miss, correct the launch.
+priv fn aim(p: bloodshot.V3, s: bloodshot.V3, leg: Leg) -> bloodshot.V3 {
+    let goal = v(leg.x, R, leg.z)
+    let n = (leg.land_s / DT + 0.5).to_u64()
+    let u = goal.sub(p).mul(1.0 / leg.land_s)
+    for _k in 0..24 {
+        let b = Flight { p, u, s }
+        for _i in 0..n { b = fly(b) }
+        u = u.add(goal.sub(b.p).mul(0.8 / leg.land_s))
+    }
+    u
+}
+
+priv fn play() -> Rally {
+    let path: Vec<bloodshot.V3> = []
+    let turn: Vec<bloodshot.V3> = []
+    let events: Vec<Event> = []
+    let b = Flight { p: SERVE_P, u: v(0.0, 0.0, 0.0), s: v(0.0, 0.0, 0.0) }
+    let w = SERVE_W
+    let who: u8 = 1u8
+    for leg in point() {
+        let s = leg.spin.mul(std.f32.TAU)
+        let u = aim(b.p, s, leg)
+        events.push(Event { w, p: b.p, by: who, stroke: leg.stroke, speed: u.length() })
+        b = Flight { p: b.p, u, s }
+        for i in 0..(leg.next_s / DT + 0.5).to_u64() {
+            path.push(b.p)
+            turn.push(b.s)
+            b = fly(b)
+            let over = std.f32.abs(b.p.x) < 1.39 && std.f32.abs(b.p.z) < 0.785
+            if b.u.y < 0.0 && ((over && b.p.y < R && b.p.y > -0.05) || b.p.y < FLOOR + R) {
+                if over { events.push(Event { w: w + DT * (i + 1).to_f32(), p: b.p, by: 0u8, stroke: leg.stroke, speed: b.u.length() }) }
+                b = bounce(b, if over { 0.0 } else { FLOOR })
+            }
+        }
+        w += leg.next_s
+        who = 3u8 - who
+    }
+    Rally { path: move path, turn: move turn, events: move events }
+}
+
+priv fn ball_at(r: Rally, w: f32) -> bloodshot.V3 {
+    if w < SERVE_W {
+        let span = SERVE_W - TOSS_W
+        let u = std.f32.max(w - TOSS_W, 0.0) / span
+        if u <= 0.0 { return palm(w).add(v(0.0, 0.035, 0.0)) }
+        return TOSS.lerp(SERVE_P, u).add(v(0.0, 0.5 * 9.81 * span * span * u * (1.0 - u), 0.0))
+    }
+    let q = (w - SERVE_W) / DT
+    let i = q.to_u64()
+    if i + 1 >= r.path.len() { return r.path[r.path.len() - 1] }
+    r.path[i].lerp(r.path[i + 1], q - i.to_f32())
+}
+/// The open palm that holds and throws the serve.
+priv fn palm(w: f32) -> bloodshot.V3 {
+    let rest = v(TOSS.x, TOSS.y - 0.035, TOSS.z)
+    if w < TOSS_W {
+        let u = ui.clamp01((w - 0.10) / (TOSS_W - 0.10))
+        // Dip, then push up so the hand leaves at the speed of the ball.
+        return rest.add(v(0.0, -0.16 * std.f32.sin(std.f32.PI * u) * (1.0 - 0.3 * u) , 0.0))
+    }
+    let u = 1.0 - std.f32.exp(-(w - TOSS_W) / 0.07)
+    // Out to the side as it rises, clear of the face.
+    let side = 1.0 - std.f32.exp(-(w - TOSS_W) / 0.16)
+    rest.add(v(0.12 * side, 0.29 * u, -0.24 * side))
+}
+
+// Players. Local axes: forward to the net, up, the player's own right (both are right-handed).
+@derive(Copy)
+priv struct Side { f: f32 }
+priv fn Side.out(s: Side, a: f32, b: f32, c: f32) -> bloodshot.V3 { v(s.f * a, b, s.f * c) }
+
+@derive(Copy)
+priv struct Form {
+    // Racket: offsets from the contact, speed through it, face normal and blade-to-hand direction.
+    wind_s: f32, pass_s: f32
+    back: [f32; 3], vel: [f32; 3], pass: [f32; 3]
+    n0: [f32; 3], n1: [f32; 3], n2: [f32; 3]
+    g0: [f32; 3], g1: [f32; 3], g2: [f32; 3]
+    fore: bool
+    // Body: hips behind and beside the ball, chest turn (degrees to the right) and forward lean.
+    behind: f32, beside: f32, tall: f32
+    y0: f32, y1: f32, y2: f32
+    lean0: f32, lean1: f32, lean2: f32
+    // Feet: stance angle, width, and how far the right foot steps in.
+    stance: f32, wide: f32, step_in: f32
+}
+
+priv fn form(k: Stroke) -> Form {
+    match k {
+        .Serve => Form {
+            wind_s: 0.30, pass_s: 0.16, back: [-0.34, 0.34, 0.16], vel: [3.0, -1.6, -2.4], pass: [0.24, -0.10, -0.34]
+            n0: [0.30, 0.30, 0.90], n1: [0.86, 0.46, -0.10], n2: [0.60, 0.50, -0.62]
+            g0: [-0.20, -0.80, -0.30], g1: [-0.35, 0.72, -0.35], g2: [-0.55, 0.65, 0.10], fore: true
+            behind: 0.12, beside: 0.44, tall: 0.80, y0: 88.0, y1: 58.0, y2: 25.0, lean0: 16.0, lean1: 30.0, lean2: 34.0
+            stance: 62.0, wide: 0.30, step_in: 0.0
+        }
+        .PushFore => Form {
+            wind_s: 0.24, pass_s: 0.15, back: [-0.13, 0.10, 0.03], vel: [1.3, -0.55, 0.0], pass: [0.13, -0.045, -0.02]
+            n0: [0.62, 0.78, 0.0], n1: [0.70, 0.70, 0.0], n2: [0.55, 0.83, 0.0]
+            g0: [-0.80, 0.10, -0.50], g1: [-0.86, 0.08, -0.42], g2: [-0.88, 0.05, -0.36], fore: true
+            behind: 0.98, beside: 0.16, tall: 0.80, y0: 22.0, y1: 10.0, y2: 4.0, lean0: 40.0, lean1: 52.0, lean2: 52.0
+            stance: 0.0, wide: 0.27, step_in: 0.42
+        }
+        .PushBack => Form {
+            wind_s: 0.24, pass_s: 0.15, back: [-0.14, 0.10, 0.0], vel: [1.3, -0.55, 0.0], pass: [0.13, -0.045, 0.02]
+            n0: [0.62, 0.78, 0.0], n1: [0.70, 0.70, 0.0], n2: [0.55, 0.83, 0.0]
+            g0: [-0.72, 0.05, 0.66], g1: [-0.78, 0.05, 0.60], g2: [-0.84, 0.05, 0.50], fore: false
+            behind: 0.98, beside: -0.06, tall: 0.80, y0: -14.0, y1: -4.0, y2: 0.0, lean0: 40.0, lean1: 52.0, lean2: 52.0
+            stance: 0.0, wide: 0.27, step_in: 0.42
+        }
+        .Loop => Form {
+            wind_s: 0.27, pass_s: 0.17, back: [-0.44, -0.46, 0.20], vel: [5.2, 7.0, -1.8], pass: [0.36, 0.66, -0.58]
+            n0: [0.62, -0.42, 0.55], n1: [0.90, -0.42, 0.0], n2: [0.30, -0.45, -0.84]
+            g0: [0.10, 0.74, -0.66], g1: [-0.22, 0.22, -0.95], g2: [-0.40, -0.78, 0.30], fore: true
+            behind: 0.32, beside: 0.66, tall: 0.80, y0: 82.0, y1: 22.0, y2: -42.0, lean0: 34.0, lean1: 24.0, lean2: 14.0
+            stance: 38.0, wide: 0.40, step_in: 0.0
+        }
+        .Counter => Form {
+            wind_s: 0.25, pass_s: 0.17, back: [-0.52, -0.12, 0.18], vel: [8.0, 3.4, -2.4], pass: [0.48, 0.34, -0.64]
+            n0: [0.62, -0.42, 0.55], n1: [0.90, -0.42, 0.0], n2: [0.28, -0.50, -0.82]
+            g0: [0.15, 0.52, -0.82], g1: [-0.22, 0.10, -0.96], g2: [-0.45, -0.66, 0.45], fore: true
+            behind: 0.32, beside: 0.66, tall: 0.82, y0: 80.0, y1: 20.0, y2: -48.0, lean0: 28.0, lean1: 24.0, lean2: 20.0
+            stance: 34.0, wide: 0.42, step_in: 0.0
+        }
+        .Block => Form {
+            wind_s: 0.20, pass_s: 0.14, back: [-0.15, 0.0, 0.02], vel: [1.7, 0.1, 0.0], pass: [0.13, 0.03, 0.0]
+            n0: [0.94, -0.20, -0.20], n1: [0.95, -0.30, 0.0], n2: [0.94, -0.34, 0.05]
+            g0: [-0.34, -0.36, 0.86], g1: [-0.32, -0.36, 0.88], g2: [-0.40, -0.36, 0.84], fore: false
+            behind: 0.44, beside: -0.04, tall: 0.79, y0: -20.0, y1: -6.0, y2: 0.0, lean0: 28.0, lean1: 30.0, lean2: 30.0
+            stance: -4.0, wide: 0.33, step_in: 0.0
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Grip { w: f32, p: bloodshot.V3, vel: bloodshot.V3, q: Quat }
+@derive(Copy)
+priv struct Pose { w: f32, hips: bloodshot.V3, yaw: f32, lean: f32 }
+@derive(Copy)
+priv struct Feet { from: f32, to: f32, left: bloodshot.V3, right: bloodshot.V3, yaw: f32 }
+
+@derive(Copy)
+priv struct Quat { v: bloodshot.V3, w: f32 }
+priv fn quat_of(x: bloodshot.V3, y: bloodshot.V3, z: bloodshot.V3) -> Quat {
+    let tr = x.x + y.y + z.z
+    if tr > 0.0 {
+        let s = 2.0 * std.f32.sqrt(tr + 1.0)
+        return Quat { v: v((y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s), w: 0.25 * s }
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = 2.0 * std.f32.sqrt(1.0 + x.x - y.y - z.z)
+        return Quat { v: v(0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s), w: (y.z - z.y) / s }
+    }
+    if y.y > z.z {
+        let s = 2.0 * std.f32.sqrt(1.0 + y.y - x.x - z.z)
+        return Quat { v: v((y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s), w: (z.x - x.z) / s }
+    }
+    let s = 2.0 * std.f32.sqrt(1.0 + z.z - x.x - y.y)
+    Quat { v: v((z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s), w: (x.y - y.x) / s }
+}
+priv fn slerp(a: Quat, b0: Quat, t: f32) -> Quat {
+    let c = a.v.dot(b0.v) + a.w * b0.w
+    let sg: f32 = if c < 0.0 { -1.0 } else { 1.0 }
+    let d = std.f32.min(c * sg, 1.0)
+    let th = std.f32.acos(d)
+    if th < 0.001 { return b0 }
+    let k0 = std.f32.sin((1.0 - t) * th) / std.f32.sin(th)
+    let k1 = sg * std.f32.sin(t * th) / std.f32.sin(th)
+    Quat { v: a.v.mul(k0).add(b0.v.mul(k1)), w: a.w * k0 + b0.w * k1 }
+}
+/// Blade frame: the palm face looks along `n`, the handle runs along `grip`. A backhand shows the other face.
+priv fn hold(s: Side, n: [f32; 3], grip: [f32; 3], fore: bool) -> Quat {
+    let face = s.out(n[0], n[1], n[2]).unit().mul(if fore { 1.0 } else { -1.0 })
+    let g = s.out(grip[0], grip[1], grip[2])
+    let y = g.sub(face.mul(g.dot(face))).unit().mul(-1.0)
+    quat_of(y.cross(face), y, face)
+}
+
+priv struct Player { side: Side, grips: Vec<Grip>, poses: Vec<Pose>, feet: Vec<Feet> }
+
+priv fn ease(u: f32) -> f32 { let x = ui.clamp01(u); x * x * (3.0 - 2.0 * x) }
+priv fn yawed(s: Side, deg: f32) -> bloodshot.V3 {
+    let a = deg * std.f32.PI / 180.0
+    s.out(std.f32.cos(a), 0.0, std.f32.sin(a))
+}
+priv fn planted(s: Side, hips: bloodshot.V3, stance: f32, wide: f32, step_in: f32, from: f32, to: f32) -> Feet {
+    let fwd = yawed(s, stance)
+    let right = v(-fwd.z, 0.0, fwd.x)
+    let base = v(hips.x, FLOOR + 0.085, hips.z)
+    Feet {
+        from, to, yaw: stance * 0.6
+        left: base.add(right.mul(-wide)).add(fwd.mul(0.05))
+        right: base.add(right.mul(wide)).add(fwd.mul(-0.05)).add(s.out(step_in, 0.0, 0.0))
+    }
+}
+
+priv fn train(events: [Event], who: u8) -> Player {
+    let s = Side { f: if who == 1u8 { 1.0 } else { -1.0 } }
+    let still = v(0.0, 0.0, 0.0)
+    let mine: Vec<Event> = []
+    for e in events { if e.by == who { mine.push(e) } }
+    let grips: Vec<Grip> = []
+    let poses: Vec<Pose> = []
+    let feet: Vec<Feet> = []
+    let ready = hold(s, [0.10, -0.05, -1.0], [-0.95, -0.30, 0.0], true)
+    if who == 2u8 {
+        // The receiver waits low, blade forward.
+        let hips = v(1.95, FLOOR + 0.76, 0.12)
+        poses.push(Pose { w: 0.0, hips, yaw: 6.0, lean: 38.0 })
+        poses.push(Pose { w: 1.25, hips: hips.add(v(0.0, 0.03, 0.0)), yaw: 6.0, lean: 38.0 })
+        poses.push(Pose { w: 1.45, hips: hips.add(v(0.0, -0.03, 0.0)), yaw: 4.0, lean: 38.0 })
+        feet.push(planted(s, hips, 8.0, 0.36, 0.0, -1.0, 0.0))
+        grips.push(Grip { w: 0.0, p: hips.add(s.out(0.52, 0.12, 0.10)), vel: still, q: ready })
+        grips.push(Grip { w: 1.45, p: hips.add(s.out(0.54, 0.14, 0.08)), vel: still, q: ready })
+    }
+    for i in 0..mine.len() {
+        let e = mine[i]
+        let k = form(e.stroke)
+        let palm_n = s.out(k.n1[0], k.n1[1], k.n1[2]).unit()
+        let c = e.p.sub(palm_n.mul(DRAWN + 0.0066))
+        let q0 = hold(s, k.n0, k.g0, k.fore)
+        let q1 = hold(s, k.n1, k.g1, k.fore)
+        let q2 = hold(s, k.n2, k.g2, k.fore)
+        // Hips sit relative to the ball, never inside the table.
+        let hx = std.f32.max(-s.f * e.p.x + k.behind, 1.52)
+        let hips = v(-s.f * hx, FLOOR + k.tall, e.p.z - s.f * k.beside)
+        let low = hips.add(s.out(-0.06, -0.05, 0.05))
+        let high = hips.add(s.out(0.07, 0.05, -0.04))
+        let start = e.w - k.wind_s
+        if e.stroke is .Serve {
+            poses.push(Pose { w: 0.0, hips: hips.add(v(0.0, 0.05, 0.0)), yaw: 74.0, lean: 30.0 })
+            poses.push(Pose { w: 0.42, hips: hips.add(v(0.0, 0.03, 0.0)), yaw: 76.0, lean: 24.0 })
+            grips.push(Grip { w: 0.0, p: c.add(s.out(-0.06, -0.02, 0.10)), vel: still, q: hold(s, [0.5, 0.75, -0.3], [-0.55, -0.10, -0.8], true) })
+            grips.push(Grip { w: 0.45, p: c.add(s.out(-0.10, 0.04, 0.12)), vel: still, q: hold(s, [0.5, 0.60, 0.3], [-0.45, -0.35, -0.7], true) })
+        }
+        poses.push(Pose { w: start, hips: low, yaw: k.y0, lean: k.lean0 })
+        poses.push(Pose { w: e.w, hips, yaw: k.y1, lean: k.lean1 })
+        poses.push(Pose { w: e.w + k.pass_s, hips: high, yaw: k.y2, lean: k.lean2 })
+        grips.push(Grip { w: start, p: c.add(s.out(k.back[0], k.back[1], k.back[2])), vel: still, q: q0 })
+        grips.push(Grip { w: e.w, p: c, vel: s.out(k.vel[0], k.vel[1], k.vel[2]), q: q1 })
+        grips.push(Grip { w: e.w + k.pass_s, p: c.add(s.out(k.pass[0], k.pass[1], k.pass[2])), vel: still, q: q2 })
+        let moved = if i == 0 && who == 1u8 { -1.0 } else if i == 0 { 1.50 } else { mine[i - 1].w + 0.10 }
+        feet.push(planted(s, hips, k.stance, k.wide, k.step_in, moved, std.f32.max(start + 0.05, moved + 0.1)))
+        if i + 1 < mine.len() {
+            // Recover: blade back in front while the feet travel.
+            let gap = mine[i + 1].w - form(mine[i + 1].stroke).wind_s - (e.w + k.pass_s)
+            let w = e.w + k.pass_s + 0.5 * gap
+            let nk = form(mine[i + 1].stroke)
+            let nx = std.f32.max(-s.f * mine[i + 1].p.x + nk.behind, 1.52)
+            let mid = high.lerp(v(-s.f * nx, FLOOR + nk.tall, mine[i + 1].p.z - s.f * nk.beside), 0.5)
+            poses.push(Pose { w, hips: mid, yaw: 0.4 * (k.y2 + nk.y0) , lean: 30.0 })
+            grips.push(Grip { w, p: mid.add(s.out(0.46, 0.22, 0.16)), vel: still, q: ready })
+        }
+    }
+    if who == 1u8 {
+        // Winner: comes up out of the shot and stands tall.
+        let e = v(-2.28, FLOOR + 0.90, -0.25)
+        poses.push(Pose { w: 6.35, hips: e, yaw: -8.0, lean: 8.0 })
+        poses.push(Pose { w: 7.0, hips: e.add(v(0.0, 0.01, 0.0)), yaw: -4.0, lean: 3.0 })
+        grips.push(Grip { w: 6.35, p: e.add(s.out(0.24, -0.06, 0.36)), vel: still, q: hold(s, [0.1, 0.0, -1.0], [-0.6, 0.75, 0.0], true) })
+        feet.push(planted(s, e, 0.0, 0.20, 0.0, 5.85, 6.30))
+    } else {
+        // Beaten: a late reach to the backhand, then the shoulders drop.
+        let e = v(2.45, FLOOR + 0.76, 0.02)
+        poses.push(Pose { w: 5.50, hips: v(2.42, FLOOR + 0.76, -0.20), yaw: 0.0, lean: 30.0 })
+        poses.push(Pose { w: 5.86, hips: e, yaw: -34.0, lean: 36.0 })
+        poses.push(Pose { w: 6.75, hips: v(2.40, FLOOR + 0.86, 0.05), yaw: -6.0, lean: 34.0 })
+        grips.push(Grip { w: 5.48, p: v(1.96, 0.24, -0.16), vel: still, q: ready })
+        grips.push(Grip { w: 5.84, p: v(2.02, 0.20, 0.50), vel: still, q: hold(s, [0.95, -0.1, 0.0], [-0.45, -0.1, 0.85], false) })
+        grips.push(Grip { w: 6.75, p: v(2.16, -0.26, -0.20), vel: still, q: hold(s, [0.2, 0.0, -1.0], [-0.2, 1.0, 0.0], true) })
+        feet.push(planted(s, e, 0.0, 0.34, 0.0, 5.26, 5.80))
+    }
+    Player { side: s, grips: move grips, poses: move poses, feet: move feet }
+}
+
+priv fn racket_at(keys: [Grip], w: f32) -> bloodshot.Transform3D {
+    let last = keys.len - 1
+    let i: u64 = 0
+    while i + 1 < last && w >= keys[i + 1].w { i += 1 }
+    let a = keys[i]
+    let b = keys[i + 1]
+    let span = b.w - a.w
+    let u = ui.clamp01((w - a.w) / span)
+    let u2 = u * u
+    let u3 = u2 * u
+    let p = a.p.mul(2.0 * u3 - 3.0 * u2 + 1.0)
+        .add(a.vel.mul(span * (u3 - 2.0 * u2 + u)))
+        .add(b.p.mul(3.0 * u2 - 2.0 * u3))
+        .add(b.vel.mul(span * (u3 - u2)))
+    // Turning speed also carries through the contact.
+    let fast_in = b.vel.length() > 0.5
+    let fast_out = a.vel.length() > 0.5
+    let k = if fast_in { 0.35 * u2 * (3.0 - 2.0 * u) + 0.65 * u2 } else if fast_out { 0.35 * u2 * (3.0 - 2.0 * u) + 0.65 * u * (2.0 - u) } else { u2 * (3.0 - 2.0 * u) }
+    let q = slerp(a.q, b.q, k)
+    bloodshot.Transform3D { origin: p, ..bloodshot.Transform3D.quaternion(q.v, q.w) }
+}
+
+priv fn pose_at(keys: [Pose], w: f32) -> Pose {
+    let last = keys.len - 1
+    let i: u64 = 0
+    while i + 1 < last && w >= keys[i + 1].w { i += 1 }
+    let a = keys[i]
+    let b = keys[i + 1]
+    let k = ease((w - a.w) / (b.w - a.w))
+    Pose { w, hips: a.hips.lerp(b.hips, k), yaw: a.yaw + (b.yaw - a.yaw) * k, lean: a.lean + (b.lean - a.lean) * k }
+}
+
+@derive(Copy)
+priv struct Stand { left: bloodshot.V3, right: bloodshot.V3, yaw: f32 }
+/// Feet stay planted through a stroke and travel one after the other between strokes.
+priv fn feet_at(keys: [Feet], w: f32) -> Stand {
+    let i: u64 = 0
+    while i + 1 < keys.len && w >= keys[i + 1].from { i += 1 }
+    let b = keys[i]
+    if i == 0 { return Stand { left: b.left, right: b.right, yaw: b.yaw } }
+    let a = keys[i - 1]
+    let u = ui.clamp01((w - b.from) / (b.to - b.from))
+    // The foot on the side of travel leads.
+    let lead_right = b.right.sub(a.right).dot(a.right.sub(a.left)) > 0.0
+    let ul = if lead_right { ui.clamp01((u - 0.35) / 0.65) } else { ui.clamp01(u / 0.65) }
+    let ur = if lead_right { ui.clamp01(u / 0.65) } else { ui.clamp01((u - 0.35) / 0.65) }
+    let hl = 0.07 * std.f32.sin(std.f32.PI * ul) * std.f32.min(b.left.distance(a.left) * 4.0, 1.0)
+    let hr = 0.07 * std.f32.sin(std.f32.PI * ur) * std.f32.min(b.right.distance(a.right) * 4.0, 1.0)
+    Stand {
+        left: a.left.lerp(b.left, ease(ul)).add(v(0.0, hl, 0.0))
+        right: a.right.lerp(b.right, ease(ur)).add(v(0.0, hr, 0.0))
+        yaw: a.yaw + (b.yaw - a.yaw) * ease(u)
+    }
+}
+
+/// A bone frame: +Y down the bone, Z near the hint, so the roll never jumps.
+priv fn bone(a: bloodshot.V3, b: bloodshot.V3, hint: bloodshot.V3) -> bloodshot.Transform3D {
+    let y = b.sub(a).unit()
+    let z = hint.sub(y.mul(hint.dot(y))).unit()
+    bloodshot.Transform3D { x: y.cross(z), y, z, origin: a }
+}
+priv fn joint(a: bloodshot.V3, b: bloodshot.V3, l1: f32, l2: f32, pole: bloodshot.V3) -> bloodshot.V3 {
+    let d = b.sub(a)
+    let l = std.f32.clamp(d.length(), 0.05, 0.9995 * (l1 + l2))
+    let y = d.unit()
+    let z = pole.sub(y.mul(pole.dot(y))).unit()
+    let c = (l1 * l1 + l * l - l2 * l2) / (2.0 * l)
+    a.add(y.mul(c)).add(z.mul(std.f32.sqrt(std.f32.max(l1 * l1 - c * c, 0.0))))
+}
+
+priv const ARM: f32 = 0.30
+priv const FORE: f32 = 0.29
+priv const THIGH: f32 = 0.44
+priv const SHIN: f32 = 0.43
+
+@derive(Copy)
+priv struct Body {
+    racket: bloodshot.Transform3D
+    pelvis: bloodshot.Transform3D, chest: bloodshot.Transform3D, head: bloodshot.Transform3D
+    arm_r: bloodshot.Transform3D, fore_r: bloodshot.Transform3D, arm_l: bloodshot.Transform3D, fore_l: bloodshot.Transform3D
+    thigh_r: bloodshot.Transform3D, shin_r: bloodshot.Transform3D, thigh_l: bloodshot.Transform3D, shin_l: bloodshot.Transform3D
+    foot_r: bloodshot.Transform3D, foot_l: bloodshot.Transform3D
+    hand_r: bloodshot.V3, hand_l: bloodshot.V3
+}
+
+priv fn body_at(pl: Player, rally: Rally, w: f32) -> Body {
+    let s = pl.side
+    let racket = racket_at(pl.grips.view_of(), w)
+    let pose = pose_at(pl.poses.view_of(), w)
+    let stand = feet_at(pl.feet.view_of(), w)
+    let hand = racket.point(v(0.0, -0.148, 0.0))
+    let fwd = yawed(s, pose.yaw)
+    let right = v(-fwd.z, 0.0, fwd.x)
+    let tip = yawed(s, 0.45 * pose.yaw)
+    let a = pose.lean * std.f32.PI / 180.0
+    let spine = UP.mul(std.f32.cos(a)).add(tip.mul(std.f32.sin(a))).unit()
+    let across = right.sub(spine.mul(right.dot(spine))).unit()
+    let front = across.cross(spine).mul(-1.0)
+    // The hips follow when the arm cannot reach.
+    let hips = pose.hips
+    let shoulder = hips.add(spine.mul(0.47)).add(across.mul(0.185))
+    let need = hand.sub(shoulder)
+    let extra = need.length() - 0.985 * (ARM + FORE)
+    let shift = if extra > 0.0 { need.unit().mul(extra) } else { v(0.0, 0.0, 0.0) }
+    hips = hips.add(v(0.6 * shift.x, 0.3 * shift.y, 0.6 * shift.z))
+    let neck = pose.hips.add(spine.mul(0.52)).add(shift)
+    let column = neck.sub(hips).unit()
+    let sh_r = shoulder.add(shift)
+    let sh_l = sh_r.sub(across.mul(0.37))
+    let elbow = joint(sh_r, hand, ARM, FORE, UP.mul(-1.0).add(across.mul(0.55)).add(front.mul(-0.35)))
+    // The free arm: palm and ball on the serve, then balance; the winner closes a fist.
+    let guard = sh_l.add(front.mul(0.36)).add(spine.mul(-0.10)).add(across.mul(-0.16))
+    let free = guard
+    if s.f > 0.0 {
+        let k = ease((w - 0.95) / 0.35)
+        free = palm(w).add(v(0.0, -0.030, 0.0)).lerp(guard, k)
+        let fist = sh_l.add(front.mul(0.26)).add(UP.mul(0.10 + 0.05 * std.f32.sin(std.f32.min(std.f32.max(w - 6.4, 0.0), 0.8) * 15.7))).add(across.mul(-0.05))
+        free = free.lerp(fist, ease((w - 6.0) / 0.4))
+    }
+    let hang = free.sub(sh_l)
+    if hang.length() > 0.985 * (ARM + FORE) { free = sh_l.add(hang.unit().mul(0.985 * (ARM + FORE))) }
+    let elbow_l = joint(sh_l, free, ARM, FORE, UP.mul(-1.0).add(across.mul(-0.6)).add(front.mul(-0.25)))
+    // Legs.
+    let pf = yawed(s, 0.5 * pose.yaw)
+    let pr = v(-pf.z, 0.0, pf.x)
+    let hip_r = hips.add(pr.mul(0.095)).add(v(0.0, -0.03, 0.0))
+    let hip_l = hips.add(pr.mul(-0.095)).add(v(0.0, -0.03, 0.0))
+    let toe = yawed(s, stand.yaw)
+    let reach = 0.995 * (THIGH + SHIN)
+    let an_r = stand.right
+    let dr = an_r.sub(hip_r)
+    if dr.length() > reach { an_r = hip_r.add(dr.unit().mul(reach)) }
+    let an_l = stand.left
+    let dl = an_l.sub(hip_l)
+    if dl.length() > reach { an_l = hip_l.add(dl.unit().mul(reach)) }
+    let knee_r = joint(hip_r, an_r, THIGH, SHIN, toe.add(pr.mul(0.30)))
+    let knee_l = joint(hip_l, an_l, THIGH, SHIN, toe.add(pr.mul(-0.30)))
+    // The head keeps the ball in sight.
+    let skull = neck.add(column.add(UP).unit().mul(0.150)).add(front.mul(0.02))
+    let look = ball_at(rally, std.f32.min(w, 5.80)).sub(skull)
+    let gaze = v(look.x, std.f32.clamp(look.y, -0.7, 0.5) , look.z).unit().add(front.mul(0.7)).unit()
+    let toe_r = v(toe.x, 0.0, toe.z).add(pr.mul(0.20)).unit()
+    let toe_l = v(toe.x, 0.0, toe.z).add(pr.mul(-0.20)).unit()
+    Body {
+        racket
+        pelvis: bone(hips, hips.add(UP.mul(2.0).add(column)), pf), chest: bone(hips, neck, front), head: bone(skull, skull.add(UP.mul(1.2).add(column.mul(0.5))), gaze)
+        arm_r: bone(sh_r, elbow, front), fore_r: bone(elbow, hand, front)
+        arm_l: bone(sh_l, elbow_l, front), fore_l: bone(elbow_l, free, front)
+        thigh_r: bone(hip_r, knee_r, pf), shin_r: bone(knee_r, an_r, pf), thigh_l: bone(hip_l, knee_l, pf), shin_l: bone(knee_l, an_l, pf)
+        foot_r: bone(an_r, an_r.add(UP), toe_r), foot_l: bone(an_l, an_l.add(UP), toe_l)
+        hand_r: hand, hand_l: free
+    }
+}
+
+// Geometry.
+priv fn blade(r: f32, cut: f32, depth: f32, bevel: f32) -> bloodshot.Mesh3D {
+    let pts: Vec<bloodshot.Point2> = []
+    for i in 0..96 {
+        let a = std.f32.TAU * i.to_f32() / 96.0
+        let y = std.f32.max(std.f32.sin(a) * r * 1.045, cut)
+        let x = std.f32.cos(a) * r
+        if y <= cut && i > 48 && i < 95 {
+            // Keep the straight throat of the rubber to its two corners.
+            let j = std.f32.sin(std.f32.TAU * (i - 1).to_f32() / 96.0) * r * 1.045
+            let l = std.f32.sin(std.f32.TAU * (i + 1).to_f32() / 96.0) * r * 1.045
+            if j < cut && l < cut { continue }
+        }
+        pts.push(bloodshot.pt2(x, y))
+    }
+    bloodshot.Mesh3D.extrude_polygon(pts.view_of(), [], bloodshot.ExtrudeOptions { depth, bevel, bevel_segments: 2u32 })
+}
+
+priv fn wood() -> bloodshot.Mesh3D {
+    let m = blade(0.0835, -0.2, 0.0062, 0.0008)
+    let throat: Vec<bloodshot.Point2> = [
+        bloodshot.pt2(-0.044, -0.070), bloodshot.pt2(-0.014, -0.106), bloodshot.pt2(0.014, -0.106), bloodshot.pt2(0.044, -0.070)
+    ]
+    m.push_mesh(bloodshot.Mesh3D.extrude_polygon(throat.view_of(), [], bloodshot.ExtrudeOptions { depth: 0.0062 }), bloodshot.Transform3D {})
+    m.push_beveled_box(v(0.030, 0.105, 0.024), 0.009, 5, bloodshot.Transform3D.at(v(0.0, -0.142, 0.0)))
+    m
+}
+
+priv fn lines() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let h: f32 = 0.0007
+    m.push_box(v(-LONG, 0.0, -WIDE), v(LONG, h, -WIDE + 0.02), 1.0)
+    m.push_box(v(-LONG, 0.0, WIDE - 0.02), v(LONG, h, WIDE), 1.0)
+    m.push_box(v(-LONG, 0.0, -WIDE), v(-LONG + 0.02, h, WIDE), 1.0)
+    m.push_box(v(LONG - 0.02, 0.0, -WIDE), v(LONG, h, WIDE), 1.0)
+    m.push_box(v(-LONG, 0.0, -0.002), v(LONG, h, 0.002), 1.0)
+    m
+}
+
+priv fn net() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let t: f32 = 0.0009
+    for i in 0..92 {
+        let z = -0.91 + 0.02 * i.to_f32()
+        m.push_box(v(-t, 0.004, z - t), v(t, 0.14, z + t), 1.0)
+    }
+    for i in 0..7 {
+        let y = 0.006 + 0.02 * i.to_f32()
+        m.push_box(v(-t, y - t, -0.915), v(t, y + t, 0.915), 1.0)
+    }
+    m
+}
+
+priv fn frame() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Apron under the top, then two trestles.
+    m.push_beveled_aabb(v(-1.30, -0.075, -0.70), v(1.30, -0.026, -0.67), 0.004, 2)
+    m.push_beveled_aabb(v(-1.30, -0.075, 0.67), v(1.30, -0.026, 0.70), 0.004, 2)
+    for s in [-1.0f32, 1.0f32] {
+        let x = 0.86 * s
+        m.push_beveled_aabb(v(x - 0.03, FLOOR + 0.05, -0.56), v(x + 0.03, -0.026, -0.50), 0.008, 3)
+        m.push_beveled_aabb(v(x - 0.03, FLOOR + 0.05, 0.50), v(x + 0.03, -0.026, 0.56), 0.008, 3)
+        m.push_beveled_aabb(v(x - 0.035, FLOOR, -0.68), v(x + 0.035, FLOOR + 0.05, 0.68), 0.012, 3)
+        // Net posts.
+        m.push_beveled_aabb(v(-0.009, -0.05, 0.915 * s - 0.009), v(0.009, 0.156, 0.915 * s + 0.009), 0.004, 3)
+        m.push_beveled_aabb(v(-0.03, -0.05, 0.84 * s - 0.09), v(0.03, -0.030, 0.84 * s + 0.09), 0.004, 2)
+    }
+    m
+}
+
+/// A round studio cove, the same colour from every camera side.
+priv fn cove() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = [bloodshot.profile3d(12.0, 10.0)]
+    for i in 0..25 {
+        let a = std.f32.PI * 0.5 * i.to_f32() / 24.0
+        path.push(bloodshot.profile3d(9.0 + 3.0 * std.f32.cos(a), FLOOR + 3.0 - 3.0 * std.f32.sin(a)))
+    }
+    path.push(bloodshot.profile3d(0.0, FLOOR))
+    bloodshot.Mesh3D.lathe(path.view_of(), 128)
+}
+
+/// A tapered limb from the origin along +Y with round ends.
+priv fn limb(len: f32, r0: f32, mid: f32, r1: f32) -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..9 {
+        let a = std.f32.PI * 0.5 * (i.to_f32() / 8.0 - 1.0)
+        path.push(bloodshot.profile3d(r0 * std.f32.cos(a), r0 * std.f32.sin(a)))
+    }
+    for i in 1..12 {
+        let u = i.to_f32() / 12.0
+        let r = r0 * (1.0 - u) * (1.0 - u) + 2.0 * mid * u * (1.0 - u) + r1 * u * u
+        path.push(bloodshot.profile3d(r, len * u))
+    }
+    for i in 0..9 {
+        let a = std.f32.PI * 0.5 * i.to_f32() / 8.0
+        path.push(bloodshot.profile3d(r1 * std.f32.cos(a), len + r1 * std.f32.sin(a)))
+    }
+    bloodshot.Mesh3D.lathe(path.view_of(), 32)
+}
+/// A cloth tube with an open hem.
+priv fn sleeve(len: f32, r0: f32, r1: f32) -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.lathe([
+        bloodshot.profile3d(0.0, -r0), bloodshot.profile3d(0.7 * r0, -0.7 * r0), bloodshot.profile3d(r0, 0.0)
+        bloodshot.profile3d(0.5 * (r0 + r1), 0.5 * len), bloodshot.profile3d(r1, len), bloodshot.profile3d(r1 - 0.006, len + 0.004)
+        bloodshot.profile3d(r1 - 0.014, len - 0.006), bloodshot.profile3d(0.02, len - 0.05), bloodshot.profile3d(0.0, len - 0.05)
+    ], 36)
+}
+priv fn squash(m: bloodshot.Mesh3D, x: f32, y: f32, z: f32, at0: bloodshot.V3) -> bloodshot.Mesh3D {
+    let o = bloodshot.Mesh3D {}
+    o.push_mesh(m, bloodshot.Transform3D { origin: at0, ..bloodshot.Transform3D {}.scaled(x, y, z) })
+    o
+}
+/// Shirt: waist, ribs, shoulders and collar. Y is the spine, Z the front.
+priv fn shirt() -> bloodshot.Mesh3D {
+    let p = bloodshot.Mesh3D.lathe([
+        bloodshot.profile3d(0.0, -0.06), bloodshot.profile3d(0.150, -0.06), bloodshot.profile3d(0.157, -0.05), bloodshot.profile3d(0.150, 0.06)
+        bloodshot.profile3d(0.150, 0.16), bloodshot.profile3d(0.166, 0.28), bloodshot.profile3d(0.182, 0.38), bloodshot.profile3d(0.183, 0.44)
+        bloodshot.profile3d(0.160, 0.495), bloodshot.profile3d(0.105, 0.525), bloodshot.profile3d(0.066, 0.535), bloodshot.profile3d(0.056, 0.530), bloodshot.profile3d(0.0, 0.52)
+    ], 48)
+    squash(p, 1.0, 1.0, 0.66, v(0.0, 0.0, 0.0))
+}
+priv fn trunks() -> bloodshot.Mesh3D { squash(bloodshot.Mesh3D.sphere(1.0, 2), 0.165, 0.125, 0.120, v(0.0, -0.02, 0.0)) }
+priv fn skull() -> bloodshot.Mesh3D {
+    let m = squash(bloodshot.Mesh3D.sphere(1.0, 2), 0.079, 0.112, 0.094, v(0.0, 0.0, 0.0))
+    // Neck, nose and ears give the head a direction.
+    m.push_mesh(limb(0.12, 0.050, 0.049, 0.052), bloodshot.Transform3D.at(v(0.0, -0.17, -0.025)))
+    m.push_mesh(bloodshot.Mesh3D.sphere(1.0, 1), bloodshot.Transform3D { origin: v(0.0, -0.012, 0.094), ..bloodshot.Transform3D {}.scaled(0.012, 0.022, 0.017) })
+    for e in [-1.0f32, 1.0f32] {
+        m.push_mesh(bloodshot.Mesh3D.sphere(1.0, 1), bloodshot.Transform3D { origin: v(0.079 * e, -0.01, -0.004), ..bloodshot.Transform3D {}.scaled(0.010, 0.027, 0.017) })
+    }
+    m
+}
+priv fn hair() -> bloodshot.Mesh3D { squash(bloodshot.Mesh3D.sphere(1.0, 2), 0.086, 0.092, 0.092, v(0.0, 0.034, -0.017)) }
+priv fn shoe() -> bloodshot.Mesh3D {
+    let m = squash(bloodshot.Mesh3D.sphere(1.0, 2), 0.046, 0.048, 0.135, v(0.0, -0.040, 0.055))
+    m.push_beveled_aabb(v(-0.047, -0.085, -0.075), v(0.047, -0.062, 0.185), 0.011, 4)
+    m.push_mesh(limb(0.07, 0.040, 0.038, 0.036), bloodshot.Transform3D.at(v(0.0, -0.035, -0.015)))
+    m
+}
+
+@derive(Copy)
+priv struct Kit {
+    arm: bloodshot.MeshId, fore: bloodshot.MeshId, hand: bloodshot.MeshId, thigh: bloodshot.MeshId, shin: bloodshot.MeshId
+    sleeve: bloodshot.MeshId, short: bloodshot.MeshId, shirt: bloodshot.MeshId, trunks: bloodshot.MeshId
+    skull: bloodshot.MeshId, hair: bloodshot.MeshId, shoe: bloodshot.MeshId, sock: bloodshot.MeshId
+}
+priv struct Dress { skin: bloodshot.Material3D, shirt: bloodshot.Material3D, short: bloodshot.Material3D, hair: bloodshot.Material3D, front_red: bool }
+
+priv struct Court {
+    rally: Rally
+    left: Player
+    right: Player
+    kit: Kit
+    ball: bloodshot.MeshId
+    seam: bloodshot.MeshId
+    top: bloodshot.MeshId
+    lines: bloodshot.MeshId
+    net: bloodshot.MeshId
+    tape: bloodshot.MeshId
+    frame: bloodshot.MeshId
+    cove: bloodshot.MeshId
+    wood: bloodshot.MeshId
+    rubber: bloodshot.MeshId
+    card: bloodshot.MeshId
+}
+
+// Cameras, in film seconds.
+priv const CUT_SHORT: f32 = 1.88
+priv const CUT_LOOP: f32 = 3.12
+priv const CUT_WIDE: f32 = 5.36
+priv const CUT_END: f32 = 6.62
+
+priv fn soft(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.CubicInOut, ui.clamp01(u)) }
+
+priv fn lens(eye: bloodshot.V3, aim: bloodshot.V3, sharp: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let focus = std.f32.max(sharp.sub(eye).dot(aim.sub(eye).unit()), 0.12)
+    bloodshot.Camera3D.photograph(eye, aim, focus, 0.024, focal, stop)
+}
+
+/// `shot` is chosen once per exposure so a shutter never straddles a cut.
+priv fn camera(shot: f32, t: f32) -> bloodshot.Camera3D {
+    if shot < CUT_SHORT {
+        let u = t / CUT_SHORT
+        return lens(v(-0.30 - 0.12 * u, 0.40, 2.35 - 0.15 * u), v(-1.32, 0.41, -0.66), v(-1.55, 0.2, -0.7), 0.036, 5.6)
+    }
+    if shot < CUT_LOOP {
+        let u = (t - CUT_SHORT) / (CUT_LOOP - CUT_SHORT)
+        return lens(v(0.30 - 0.20 * u, 0.50, 2.75), v(0.12 - 0.08 * u, 0.16, -0.2), v(0.0, 0.1, -0.35), 0.030, 5.6)
+    }
+    if shot < CUT_WIDE {
+        let u = (t - CUT_LOOP) / (CUT_WIDE - CUT_LOOP)
+        return lens(v(-0.22 - 0.16 * u, 0.26, -0.72 + 0.10 * u), v(-2.0, 0.14, -0.98), v(-2.0, 0.1, -0.9), 0.026, 4.0)
+    }
+    if shot < CUT_END {
+        let u = (t - CUT_WIDE) / (CUT_END - CUT_WIDE)
+        return lens(v(0.10 + 0.12 * u, 0.95, 4.9), v(0.05 + 0.10 * u, 0.06, 0.0), v(0.0, 0.0, 0.0), 0.036, 8.0)
+    }
+    let u = soft((t - 7.25) / 2.0)
+    lens(v(4.7, 0.72, -2.45).lerp(v(2.9, 0.55, -2.75), u), v(0.10, 0.20, -0.05).lerp(v(-1.15, 0.72, -0.05), u), v(0.0, 0.1, 0.0), 0.042, 8.0)
+}
+
+priv fn solid(r: u8, g: u8, b: u8, roughness: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: bloodshot.V3.srgb(r, g, b), roughness }
+}
+
+priv fn person(r: Court, mut s: bloodshot.Scene3D, a: Body, b: Body, d: Dress) {
+    let k = r.kit
+    s.moving_instance(k.trunks, a.pelvis, b.pelvis, d.short)
+    s.moving_instance(k.shirt, a.chest, b.chest, d.shirt)
+    s.moving_instance(k.skull, a.head, b.head, d.skin)
+    s.moving_instance(k.hair, a.head, b.head, d.hair)
+    s.moving_instance(k.arm, a.arm_r, b.arm_r, d.skin)
+    s.moving_instance(k.arm, a.arm_l, b.arm_l, d.skin)
+    s.moving_instance(k.sleeve, a.arm_r, b.arm_r, d.shirt)
+    s.moving_instance(k.sleeve, a.arm_l, b.arm_l, d.shirt)
+    s.moving_instance(k.fore, a.fore_r, b.fore_r, d.skin)
+    s.moving_instance(k.fore, a.fore_l, b.fore_l, d.skin)
+    s.moving_instance(k.hand, bloodshot.Transform3D { origin: a.hand_r, ..a.racket }, bloodshot.Transform3D { origin: b.hand_r, ..b.racket }, d.skin)
+    s.moving_instance(k.hand, bloodshot.Transform3D { origin: a.hand_l, ..a.fore_l }, bloodshot.Transform3D { origin: b.hand_l, ..b.fore_l }, d.skin)
+    s.moving_instance(k.thigh, a.thigh_r, b.thigh_r, d.skin)
+    s.moving_instance(k.thigh, a.thigh_l, b.thigh_l, d.skin)
+    s.moving_instance(k.short, a.thigh_r, b.thigh_r, d.short)
+    s.moving_instance(k.short, a.thigh_l, b.thigh_l, d.short)
+    s.moving_instance(k.shin, a.shin_r, b.shin_r, d.skin)
+    s.moving_instance(k.shin, a.shin_l, b.shin_l, d.skin)
+    let white = solid(246u8, 243u8, 236u8, 0.6)
+    s.moving_instance(k.shoe, a.foot_r, b.foot_r, white)
+    s.moving_instance(k.shoe, a.foot_l, b.foot_l, white)
+    // Racket: wood, then one rubber on each face.
+    s.moving_instance(r.wood, a.racket, b.racket, solid(214u8, 170u8, 112u8, 0.45))
+    let red = bloodshot.Material3D { clearcoat: 0.08, coat_roughness: 0.35, ..solid(206u8, 20u8, 32u8, 0.5) }
+    let black = bloodshot.Material3D { clearcoat: 0.08, coat_roughness: 0.35, ..solid(24u8, 24u8, 28u8, 0.5) }
+    let up = bloodshot.Transform3D.at(v(0.0, 0.0, 0.0048))
+    let down = bloodshot.Transform3D.at(v(0.0, 0.0, -0.0048))
+    s.moving_instance(r.rubber, a.racket.compose(up), b.racket.compose(up), if d.front_red { red } else { black })
+    s.moving_instance(r.rubber, a.racket.compose(down), b.racket.compose(down), if d.front_red { black } else { red })
+}
+
+/// The printed band turns with the real spin, so slow motion shows it.
+priv fn ball_pose(r: Rally, w: f32, base: f32) -> bloodshot.Transform3D {
+    let p = ball_at(r, w)
+    if w < SERVE_W { return bloodshot.Transform3D.at(p) }
+    let i = std.num.min(((base - SERVE_W) / DT).to_u64(), r.turn.len() - 1)
+    let s = r.turn[i]
+    let n = s.length()
+    if n < 1.0 { return bloodshot.Transform3D.at(p) }
+    let turns = n * w / std.f32.TAU
+    let a = 0.5 * std.f32.TAU * (turns - std.f32.floor(turns))
+    let q = bloodshot.Transform3D.quaternion(s.mul(std.f32.sin(a) / n), std.f32.cos(a))
+    // Tilt the band off the spin axis or it would look still.
+    bloodshot.Transform3D { origin: p, ..q }
+}
+
+priv fn expose(r: Court, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
+    let w0 = world(t)
+    let w1 = world(t + shutter)
+    s.begin_shutter(camera(t, t), camera(t, t + shutter), bloodshot.Trace3D {
+        spp: 8u32, bounces: 3u32, denoise_passes: 3u32, coverage_filter: 0.6
+        environment: v(0.52, 0.52, 0.56), exposure: 1.0
+    })
+    let still = bloodshot.Transform3D {}
+    s.instance(r.cove, still, solid(240u8, 104u8, 72u8, 0.85))
+    s.instance(r.top, bloodshot.Transform3D.at(v(0.0, -0.0125, 0.0)), bloodshot.Material3D { base_ior: 1.3, ..solid(6u8, 78u8, 104u8, 0.75) })
+    s.instance(r.lines, still, solid(250u8, 246u8, 236u8, 0.5))
+    s.instance(r.net, still, solid(22u8, 34u8, 44u8, 0.8))
+    s.instance(r.tape, bloodshot.Transform3D.at(v(0.0, 0.146, 0.0)), solid(250u8, 246u8, 236u8, 0.7))
+    s.instance(r.frame, still, solid(30u8, 40u8, 52u8, 0.4))
+    person(r, mut s, body_at(r.left, r.rally, w0), body_at(r.left, r.rally, w1), Dress {
+        skin: solid(214u8, 160u8, 124u8, 0.55), shirt: solid(248u8, 240u8, 222u8, 0.85), short: solid(24u8, 44u8, 66u8, 0.85), hair: solid(46u8, 30u8, 24u8, 0.7), front_red: true
+    })
+    person(r, mut s, body_at(r.right, r.rally, w0), body_at(r.right, r.rally, w1), Dress {
+        skin: solid(150u8, 98u8, 70u8, 0.55), shirt: solid(18u8, 66u8, 92u8, 0.85), short: solid(28u8, 28u8, 34u8, 0.85), hair: solid(20u8, 17u8, 18u8, 0.7), front_red: false
+    })
+    let a = ball_pose(r.rally, w0, w0)
+    let b = bloodshot.Transform3D { origin: ball_at(r.rally, w1), ..a }
+    let turned = ball_pose(r.rally, w1, w0)
+    s.moving_instance(r.ball, a, b, solid(255u8, 252u8, 244u8, 0.38))
+    if w1 - w0 < 0.003 { s.moving_instance_trs(r.seam, a, turned, solid(20u8, 60u8, 90u8, 0.5)) }
+    // One hard sun for the shadows, one broad soft key.
+    s.directional(r.card, v(0.34, -1.0, -0.42), 1.6, v(2.5, 2.35, 2.1))
+    s.area_light(r.card, v(3.4, 4.6, 3.4), v(0.0, 0.0, 0.0), UP, 3.0, 2.2, v(90.0, 86.0, 80.0))
+}
+
+impl bloodshot.Painter for Court {
+    fn draw(r: Court, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("court", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v0 =>
+            let t = bloodshot.secs(sample.t_ns)
+            expose(r, mut stage.scene3d, t, stage.shutter_s)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.06, bloom_threshold: 1.6, bloom_intensity: 0.03, bloom_radius_px: 16.0, vignette: 0.12
+            })
+            if t < CUT_SHORT {
+                let k = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01((t - 0.10) / 0.5))
+                stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: 18.0 * (1.0 - k), opacity: k })
+                score(mut v0, mut stage, "a", "10", "9", 54.0, 34.0, bloodshot.TypeStyle.new(64.0, ui.FACE_SEMIBOLD, CREAM).tracking(-0.03))
+                stage.type_line(mut v0, "point", "Balle de match", 57.0, 112.0, bloodshot.TypeStyle.new(20.0, ui.FACE_SEMIBOLD, CREAM))
+                stage.layer_end(v0)
+            }
+            if t >= SCORE_AT {
+                let k = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01((t - SCORE_AT) / 0.55))
+                stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: 46.0 * (1.0 - k), opacity: ui.clamp01((t - SCORE_AT) / 0.12) })
+                let huge = bloodshot.TypeStyle.new(150.0, ui.FACE_SEMIBOLD, CREAM).tracking(-0.04)
+                score(mut v0, mut stage, "b", "11", "9", 480.0 - 0.5 * score_width("11", "9", huge), 26.0, huge)
+                stage.layer_end(v0)
+            }
+        }
+    }
+}
+priv const SCORE_AT: f32 = 8.0
+
+// A score is two figures and a dash with the same measured gap on both sides.
+priv const DASH_GAP: f32 = 0.20
+priv fn dash_ink(st: bloodshot.TypeStyle) -> f32 { 0.42 * st.size_pt }
+priv fn score_width(a: str, b: str, st: bloodshot.TypeStyle) -> f32 {
+    st.width(a) + st.width(b) + dash_ink(st) + 2.0 * DASH_GAP * st.size_pt
+}
+priv fn score(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, a: str, b: str, x: f32, y: f32, st: bloodshot.TypeStyle) {
+    let gap = DASH_GAP * st.size_pt
+    let dash = x + st.width(a) + gap
+    stage.type_line(mut v0, "$key.a", a, x, y, st)
+    let bar = ui.Rect.new(dash, y + 0.60 * st.size_pt, dash_ink(st), 0.085 * st.size_pt)
+    let _ = bloodshot.draw_panel_spec(mut v0, "$key.dash", bar, bloodshot.PanelSpec { fill: CREAM })
+    stage.type_line(mut v0, "$key.b", b, dash + dash_ink(st) + gap, y, st)
+}
+
+// Sound. Contacts only, in a hall; the pitch says who touched the ball.
+priv fn at(film_s: f32) -> u64 { bloodshot.sec(film_s.to_f64()) }
+
+priv fn film_of(w: f32) -> f32 {
+    let lo: f32 = 0.0
+    let hi: f32 = FILM_S
+    for _i in 0..30 {
+        let mid = 0.5 * (lo + hi)
+        if world(mid) < w { lo = mid } else { hi = mid }
+    }
+    0.5 * (lo + hi)
+}
+
+priv fn steps(mut tr: audio.sfx.Track, pl: Player) {
+    for i in 1..pl.feet.len() {
+        let a = pl.feet[i - 1]
+        let b = pl.feet[i]
+        let far = b.right.distance(a.right)
+        if far < 0.25 { continue }
+        let t = at(film_of(b.from + 0.75 * (b.to - b.from)))
+        let pan = -0.4 * pl.side.f
+        tr.friction(t, 70.0, 1500.0, 2700.0, pan, pan, 0.10 * std.f32.min(far, 1.2).to_f64())
+        tr.strike(t, .Felt, 95.0, 90.0, 0.3, pan, 0.10)
+    }
+}
+
+priv fn soundtrack(court: Rally, left: Player, right: Player) -> audio.Buffer {
+    let tr = audio.sfx.Track.new(at(FILM_S), 48000u32)
+    for e in court.events {
+        let t = at(film_of(e.w))
+        let pan = std.f32.clamp(e.p.x * 0.3, -0.6, 0.6)
+        // Harder shots are louder and a little brighter.
+        let hard = std.f32.clamp(e.speed / 16.0, 0.12, 1.1).to_f64()
+        if e.by == 0u8 {
+            tr.strike(t, .Wood, 1180.0, 55.0, 0.9, pan, 0.45 + 0.9 * hard)
+        } else {
+            tr.strike(t, .Wood, 640.0 + 120.0 * hard, 75.0, 0.7 + 0.4 * hard, pan, 0.45 + 1.7 * hard)
+        }
+    }
+    // Rubber soles, once per travelling step.
+    steps(mut tr, left)
+    steps(mut tr, right)
+    // The loop in slow motion: the arm, then the ball leaving.
+    tr.sweep(at(3.60), 1500.0, 180.0, 1300.0, 0.8, -0.5, 0.5, 0.06)
+    tr.strike(at(film_of(3.75)), .Wood, 520.0, 150.0, 1.0, -0.3, 3.2)
+    tr.add_early_reflections(0.22)
+    let score = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), at(FILM_S))
+    score.pluck_chord_ns(audio.Rack.glass_fm_pluck(), at(SCORE_AT), audio.Chord.from_intervals(50u8, 12, 16, 19, 4u8), 0.85, 22.0)
+    score.bass_note_ns(audio.Rack.warm_analog_sub(), at(SCORE_AT), at(1.2), 38.0, 0.7, 0.0)
+    tr.mix_buffer(score.bounce_raw(audio.KitBank.empty()), 0, -22.0)
+    tr.master_clean(-19.0, -1.8)
+}
+
+priv fn film() -> bloodshot.Scene<Court> needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let rally = play()
+    let left = train(rally.events.view_of(), 1u8)
+    let right = train(rally.events.view_of(), 2u8)
+    let path = "target/troisieme_balle.wav"
+    bloodshot.write_wav_i16(path, soundtrack(rally, left, right))?
+    let kit = Kit {
+        arm: g.add(limb(ARM, 0.046, 0.046, 0.036)), fore: g.add(limb(FORE - 0.03, 0.037, 0.042, 0.025))
+        hand: g.add(squash(bloodshot.Mesh3D.sphere(1.0, 2), 0.032, 0.046, 0.030, v(0.0, 0.0, 0.0)))
+        thigh: g.add(limb(THIGH, 0.076, 0.072, 0.050)), shin: g.add(limb(SHIN, 0.050, 0.064, 0.032))
+        sleeve: g.add(sleeve(0.18, 0.058, 0.062)), short: g.add(sleeve(0.29, 0.098, 0.102))
+        shirt: g.add(shirt()), trunks: g.add(trunks()), skull: g.add(skull()), hair: g.add(hair())
+        shoe: g.add(shoe()), sock: g.add(bloodshot.Mesh3D.panel())
+    }
+    let court = Court {
+        rally: move rally, left: move left, right: move right, kit
+        ball: g.add(bloodshot.Mesh3D.sphere(DRAWN, 2))
+        seam: g.add(band())
+        top: g.add(bloodshot.Mesh3D.slab_segs(v(2.0 * LONG, 0.025, 2.0 * WIDE), 0.003, 3))
+        lines: g.add(lines()), net: g.add(net())
+        tape: g.add(bloodshot.Mesh3D.slab_segs(v(0.006, 0.015, 1.83), 0.002, 2))
+        frame: g.add(frame()), cove: g.add(cove()), wood: g.add(wood())
+        rubber: g.add(blade(0.0825, -0.062, 0.0034, 0.0006))
+        card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Service")
+    seq.seek(at(CUT_SHORT))
+    let _ = seq.beat("Jeu court")
+    seq.seek(at(CUT_LOOP))
+    let _ = seq.beat("Demarrage")
+    seq.seek(at(CUT_WIDE))
+    let _ = seq.beat("Top contre top")
+    seq.seek(at(CUT_END))
+    let _ = seq.beat("Point")
+    seq.seek(at(FILM_S))
+    bloodshot.Scene<Court> {
+        title: "Troisieme balle", duration_ns: at(FILM_S), rig: move court, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_deg: bloodshot.ShutterDeg(120u16), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: [bloodshot.AudioClip.single(path)]
+        cuts: [at(CUT_SHORT), at(CUT_LOOP), at(CUT_WIDE), at(CUT_END)]
+    }
+}
+
+/// A thin printed ring on the ball, tilted off every spin axis used here.
+priv fn band() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let ring = bloodshot.Mesh3D.lathe([
+        bloodshot.profile3d(DRAWN * 0.97, -0.0024), bloodshot.profile3d(DRAWN * 1.006, -0.0022), bloodshot.profile3d(DRAWN * 1.012, 0.0)
+        bloodshot.profile3d(DRAWN * 1.006, 0.0022), bloodshot.profile3d(DRAWN * 0.97, 0.0024)
+    ], 64)
+    m.push_mesh(ring, bloodshot.Transform3D.align_y(v(0.0, 0.0, 0.0), v(0.75, 0.55, 0.35)))
+    m
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("Troisieme balle: ${e.detail}"); 1u8 }
+        }
+    }
+}

@@ -1,0 +1,68 @@
+/// Test film for the racket, the ball, the score overlay and the soundtrack of the match point.
+namespace bloodshot.essai_props
+
+
+priv struct Bench { titles: bloodshot.balle_de_match.titles.Titles, p: bloodshot.balle_de_match.props.Props, slow: bloodshot.balle_de_match.props.Spin, card: bloodshot.MeshId, floor: bloodshot.MeshId }
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn turned(yaw: f32, pitch: f32, at: bloodshot.V3) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { origin: at, ..bloodshot.Transform3D {}.yaw(yaw).pitch(pitch) }
+}
+priv fn lens(eye: bloodshot.V3, aim: bloodshot.V3, sharp: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    bloodshot.Camera3D.photograph(eye, aim, sharp.sub(eye).dot(aim.sub(eye).unit()), 0.024, focal, stop)
+}
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("bench", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v0 =>
+            let t = bloodshot.secs(sample.t_ns)
+            let shot = t.to_u64()
+            let zero = v(0.0, 0.0, 0.0)
+            let cam = match shot {
+                0 => lens(v(0.16, 0.10, 0.62), v(0.03, -0.055, 0.0), v(0.03, 0.0, 0.02), 0.050, 11.0)
+                1 => lens(v(0.17, 0.02, 0.14), v(0.070, -0.045, 0.0), v(0.070, -0.045, 0.0), 0.085, 16.0)
+                2 => lens(v(0.05, -0.08, 0.32), v(0.0, -0.135, 0.0), v(0.0, -0.13, 0.012), 0.070, 11.0)
+                3 => lens(v(0.10, 0.03, 0.24), zero, v(0.01, 0.0, 0.026), 0.085, 11.0)
+                4 => lens(v(0.10, 0.03, 0.24), zero, v(0.01, 0.0, 0.026), 0.085, 11.0)
+                _ => lens(v(0.16, 0.10, 0.62), v(0.03, -0.055, 0.0), v(0.03, 0.0, 0.02), 0.050, 11.0)
+            }
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D { spp: 64u32, bounces: 5u32, denoise_passes: 2u32, environment: v(0.20, 0.20, 0.215), exposure: 1.0 })
+            stage.scene3d.instance(r.floor, bloodshot.Transform3D.at(v(0.0, -0.6, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(60u8, 64u8, 72u8), roughness: 0.7 })
+            let pose = turned(-0.35, 0.10, zero)
+            if shot != 3 && shot != 4 { bloodshot.balle_de_match.props.racket(r.p, mut stage.scene3d, pose, pose, shot != 5) }
+            let w = 0.004 * t
+            let place = if shot == 3 || shot == 4 { zero } else { v(0.105, 0.045, 0.045) }
+            if shot != 1 && shot != 2 { bloodshot.balle_de_match.props.ball(r.p, r.slow, mut stage.scene3d, w, w + if shot == 4 { 0.0011 } else { 0.0 }, place, place) }
+            stage.scene3d.area_light(r.card, v(-0.9, 1.5, 0.8), zero, v(0.0, 1.0, 0.0), 0.9, 0.5, v(52.0, 50.0, 47.0))
+            stage.scene3d.area_light(r.card, v(1.2, 1.0, -0.5), zero, v(0.0, 1.0, 0.0), 0.3, 1.0, v(26.0, 27.0, 30.0))
+            stage.scene3d.area_light(r.card, v(-1.1, 0.35, 1.5), zero, v(0.0, 1.0, 0.0), 0.25, 1.4, v(16.0, 15.6, 15.0))
+            bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t)
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Bench> needs { bloodshot.Host, bloodshot.TextHost, std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let rate: Vec<bloodshot.V3> = Vec.filled(400, v(0.0, 0.0, -95.0 * std.f32.TAU))
+    bloodshot.write_wav_i16("target/props/bande-son.wav", bloodshot.balle_de_match.match_soundtrack(9.0))?
+    let path = "target/props/bande-son-match.wav"
+    bloodshot.write_wav_i16(path, bloodshot.balle_de_match.match_soundtrack(0.0))?
+    let titles = bloodshot.balle_de_match.titles.make_titles()
+    std.sys.Stdio.eprintln("club face: ${titles.club_face}")
+    let bench = Bench { titles, p: bloodshot.balle_de_match.props.make_props(mut g)?, slow: bloodshot.balle_de_match.props.make_spin(rate.view_of(), 0.0, 0.001), card: g.add(bloodshot.Mesh3D.panel()), floor: g.add(bloodshot.Mesh3D.cyclorama(8.0, 3.0, -1.6, 0.8, 4.0)) }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Essai")
+    seq.seek(bloodshot.sec(11.0))
+    bloodshot.Scene<Bench> {
+        title: "Essai props", duration_ns: bloodshot.sec(11.0), rig: move bench, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_deg: bloodshot.ShutterDeg(120u16), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: [bloodshot.AudioClip.single(path)], images: bloodshot.balle_de_match.titles.title_images(), fonts: bloodshot.balle_de_match.titles.title_fonts()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("Essai props: ${e.detail}"); 1u8 }
+        }
+    }
+}
