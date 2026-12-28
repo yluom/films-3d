@@ -293,18 +293,23 @@ pub fn prologue_leds(t: f32) -> LedState {
     // The beams keep the phase of the first cut of the film up to the table shot.
     let sweep = if t < CUT_TABLE { t - 12.6 } else { t - PROLOGUE_S }
     if t < CUT_BACK { return LedState { sweep, dressed: true } }
+    let gala = gala_at(t)
+    // The hit is there at its instant: it opens on the first frame of the sound.
+    let hit = ramp(BIG_HIT - 0.02, BIG_HIT, t)
     let arch = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0]
     for i in 0..6 {
         let at_s = ARCH_AT + ARCH_STEP * (5 - i).to_f32()
-        arch[i] = ramp(at_s, at_s + 0.16, t) * (1.0 + 0.45 * breath(t, at_s))
+        arch[i] = ramp(at_s, at_s + 0.10, t) * (1.0 + 1.6 * strike(t, at_s + 0.06, 0.16)) * hush(t) * (1.0 + 0.9 * gala * hit)
     }
-    let court = ramp(BIG_HIT, BIG_HIT + 0.20, t)
+    let court = ramp(BIG_HIT - 0.02, BIG_HIT + 0.10, t)
     // Court and public come up with the arches; the hit does the rest.
     let dawn = ramp(ARCH_AT - 0.05, BIG_HIT - 0.15, t)
     LedState {
-        show: 1.0, sweep, dressed: true, crowd: 0.25 + 0.75 * dawn, arch, pairs: 1.0 - ramp(BIG_HIT, SIDES_AT, t), night: if t < CUT_TABLE { 55.0 - 37.0 * ramp(8.6, BIG_HIT, t) } else { 1.0 }
-        fan: ramp(BIG_HIT, BIG_HIT + 0.40, t), heads: ramp(BIG_HIT, BIG_HIT + 0.40, t), sides: ramp(SIDES_AT, SIDES_AT + 0.35, t), screen: ramp(BIG_HIT, BIG_HIT + 0.25, t)
-        key: 0.10 + 0.50 * dawn + 0.40 * court, accent: (if t < CUT_TABLE { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_TABLE { 1.0 + 0.7 * court } else { 1.0 }
+        show: 1.0, sweep, dressed: true, crowd: 0.25 + 0.75 * dawn, arch, pairs: 1.0 - ramp(BIG_HIT, SIDES_AT, t), night: if t < CUT_TABLE { (34.0 - 16.0 * ramp(8.6, BIG_HIT, t)) * hush(t) * (1.0 - 0.85 * hit) } else { 1.0 }, gala, film: t, flash: gala * burst(t), flight: t >= CUT_SHOW
+        // In the flight the lens is on the near side: the keys stand there too, and their pools fall behind the table.
+        key_side: if t >= CUT_SHOW { 1.0 } else { -1.0 }
+        fan: ramp(BIG_HIT - 0.02, BIG_HIT + 0.12, t), heads: ramp(BIG_HIT - 0.02, BIG_HIT + 0.12, t), sides: ramp(SIDES_AT, SIDES_AT + 0.35, t), screen: ramp(BIG_HIT - 0.02, BIG_HIT + 0.08, t)
+        key: (0.10 + 0.50 * dawn) * hush(t) + 0.40 * court, accent: (if t < CUT_TABLE { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_TABLE { 1.0 + 0.7 * court } else { 1.0 }
         // The flight ends inside the blue beam, with the visitor behind it: the beam goes down on the way there.
         veil: 1.0 - 0.92 * ramp(13.633, 14.3, t)
     }
@@ -322,7 +327,7 @@ pub fn prologue_trace(t: f32) -> bloodshot.Trace3D {
     // From the end of the hall the first arches stand past the usual reach of the haze.
     let air = show_air(prologue_leds(t).show, t)
     let far = t >= CUT_BACK && t < CUT_TABLE
-    bloodshot.Trace3D { air: bloodshot.Air3D { distance: if far { 38.0 } else { air.distance }, ..air }, exposure: 0.74, ..trace() }
+    bloodshot.Trace3D { air: bloodshot.Air3D { sigma_s: air.sigma_s, distance: if far { 38.0 } else { air.distance }, ..air }, exposure: 0.74, ..trace() }
 }
 pub fn match_trace(t: f32) -> bloodshot.Trace3D { bloodshot.Trace3D { air: show_air(0.8, PROLOGUE_S + t), ..trace() } }
 
@@ -331,7 +336,7 @@ pub fn prologue_mood(t: f32) -> Mood {
     let bays = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     if t < 5.0 { for i in 0..7 { let l = hps_level(i, t); bays[i] = if l < 0.002 { 0.0 } else { l } } }
     let court = if t < CUT_LED { 0.35 * (1.0 - ramp(2.7, 3.6, t)) } else { 0.0 }
-    Mood { day: 0.0, hps: 1.0, bays, court, glow: if t < CUT_BACK { 0.0 } else { 0.10 + 0.40 * ramp(CUT_BACK, 9.3, t) + 0.50 * ramp(BIG_HIT, BIG_HIT + 0.25, t) }, dusk: blue_hour(t), club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
+    Mood { day: 0.0, hps: 1.0, bays, court, glow: if t < CUT_BACK { 0.0 } else { (0.10 + 0.40 * ramp(CUT_BACK, 9.3, t)) * hush(t) + 0.50 * ramp(BIG_HIT, BIG_HIT + 0.25, t) + if t >= CUT_TABLE && t < CUT_SHOW { 0.55 * strike(t, CUT_TABLE, 0.25) + 0.20 * std.f32.sin(4.2 * (t - CUT_TABLE)) } else { 0.0 } }, dusk: blue_hour(t), club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
 }
 /// Hall lights of the match in the show look: no sodium, only a trace of dusk in the high windows.
 pub fn match_mood() -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: 1.0, dusk: 0.45, stands: true } }
@@ -339,10 +344,11 @@ pub fn match_mood() -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: 1.0, 
 /// Film grade at film time `t`: the show has denser colour than the working hall, and takes over at `CUT_BACK`.
 pub fn film_grade(t: f32) -> bloodshot.gpu.CinemaGrade {
     let k = slide(t)
+    let show = if t < BIG_HIT { 0.0 } else { gala_at(t) }
     let base = grade()
     bloodshot.gpu.CinemaGrade {
-        log_contrast: base.log_contrast + 0.14 * k, subtractive_sat: base.subtractive_sat + (0.35 - base.subtractive_sat) * k
-        bloom_threshold: 1.6, bloom_intensity: 0.045, bloom_radius_px: 26.0, star_intensity: 0.0
+        log_contrast: base.log_contrast + 0.14 * k + 0.10 * show, subtractive_sat: base.subtractive_sat + (0.35 - base.subtractive_sat) * k + 0.15 * show
+        bloom_threshold: 1.6, bloom_intensity: 0.045 + 0.03 * gala_at(t) + 0.22 * gala_at(t) * burst(t), bloom_radius_px: 26.0, star_intensity: 0.0
         halation_threshold: 1.5, halation_intensity: 0.05, layered_halation: true
         ca_px: 0.35, vignette: 0.24, grain: 0.012, grain_size_px: 1.5, grain_chroma: 0.25, grain_seed: (t * 30.0 + 0.5).to_u32() + 1u32
         ..base

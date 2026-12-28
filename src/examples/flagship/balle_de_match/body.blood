@@ -650,10 +650,11 @@ priv fn lid_turn(d: bloodshot.V3) -> f32 {
 }
 priv const LID_OPEN: f32 = 0.36
 priv const LID_SHUT: f32 = -0.30
-/// Lower the upper lids by `k` (0 open, 1 shut; below 0 they rise a little) on vertices already placed in the world.
+/// The turn of the upper lids for a wish of `k`: 0 open, 1 shut; below 0 they rise a little. `follow` comes from the gaze.
+priv fn lid_at(k: f32, follow: f32) -> f32 { if k < 0.0 { 0.16 * k + follow } else { k + follow * (1.0 - k) } }
+/// Turn the upper lids by `k` of the way to shut, on vertices already placed in the world.
 priv fn shut(mut p: Vec<bloodshot.PatchVertex>, f: Flesh, head: bloodshot.Transform3D, k: f32) {
     if k == 0.0 { return }
-    let k = if k < 0.0 { 0.16 * k } else { k }
     for l in f.lids {
         let eye = if l.left { f.face.left.at } else { f.face.right.at }
         let d = local(head, p[l.at].point).sub(eye)
@@ -664,7 +665,7 @@ priv fn shut(mut p: Vec<bloodshot.PatchVertex>, f: Flesh, head: bloodshot.Transf
 }
 /// Place one player over the shutter. `shut_a` and `shut_b` close the eyes, 0 to 1; below 0 they raise the brows. `open` and `close` are the 21 rig bones; `look` is the point the eyes follow.
 priv fn flesh_at(mut s: bloodshot.Scene3D, f: Flesh, open: [bloodshot.Transform3D], close: [bloodshot.Transform3D], t_open: u64, t_close: u64, look: bloodshot.V3, shut_a: f32, shut_b: f32) {
-    flesh_in(mut s, f, open, close, t_open, t_close, look, shut_a, shut_b, 0.0, 0.0, 0.0)
+    flesh_in(mut s, f, open, close, t_open, t_close, look, look, shut_a, shut_b, 0.0, 0.0, 0.0)
 }
 /// The skin with the free hand shut by `fist`, from 0 (open) to 1 (a fist).
 priv fn curled(f: Flesh, fist: f32) -> bloodshot.Mesh3D {
@@ -677,7 +678,7 @@ priv fn curled(f: Flesh, fist: f32) -> bloodshot.Mesh3D {
     out
 }
 /// The same with the free hand shut by `fist`, 0 to 1, and the mouth open by `shout_a` and `shout_b`, 0 to 1.
-priv fn flesh_in(mut s: bloodshot.Scene3D, f: Flesh, open: [bloodshot.Transform3D], close: [bloodshot.Transform3D], t_open: u64, t_close: u64, look: bloodshot.V3, shut_a: f32, shut_b: f32, fist: f32, shout_a: f32, shout_b: f32) {
+priv fn flesh_in(mut s: bloodshot.Scene3D, f: Flesh, open: [bloodshot.Transform3D], close: [bloodshot.Transform3D], t_open: u64, t_close: u64, look: bloodshot.V3, look_b: bloodshot.V3, shut_a: f32, shut_b: f32, fist: f32, shout_a: f32, shout_b: f32) {
     let a = with_twist(open, f.bind.view_of())
     let b = with_twist(close, f.bind.view_of())
     let m0 = motions(f.bind.view_of(), a.view_of())
@@ -691,12 +692,14 @@ priv fn flesh_in(mut s: bloodshot.Scene3D, f: Flesh, open: [bloodshot.Transform3
             to[l.at].point = to[l.at].point.add(close[HEAD].vector(l.d.mul(shout_b)))
         }
     }
-    shut(mut from, f, open[HEAD], shut_a)
-    shut(mut to, f, close[HEAD], shut_b)
+    let lid_a = lid_at(shut_a, lid_follow(open[HEAD], f.face, look))
+    let lid_b = lid_at(shut_b, lid_follow(close[HEAD], f.face, look_b))
+    shut(mut from, f, open[HEAD], lid_a)
+    shut(mut to, f, close[HEAD], lid_b)
     let posed = Posed { open: move from, close: move to, t_open }
     let id = bloodshot.Transform3D {}
     s.dynamic_shutter_instance(if !f.dark && t_open > JOY_FROM && t_open < JOY_TO { f.dyn_up } else { f.dyn }, posed, t_open, t_close, id, id, skin_look(f))
-    face_at(mut s, f.face, open[HEAD], close[HEAD], look, std.f32.max(-shut_a, -0.5))
-    lash_at(mut s, f.face, open[HEAD], close[HEAD], shut_a, shut_b)
+    face_at(mut s, f.face, open[HEAD], close[HEAD], look, look_b, std.f32.max(-shut_a, -0.5))
+    lash_at(mut s, f.face, open[HEAD], close[HEAD], lid_a, lid_b)
     hair_at(mut s, f.hair, open[HEAD], close[HEAD])
 }

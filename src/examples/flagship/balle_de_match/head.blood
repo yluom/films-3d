@@ -261,6 +261,47 @@ priv fn glint(r: f32) -> bloodshot.Transform3D {
     let x = v(0.0, 1.0, 0.0).cross(z).unit()
     bloodshot.Transform3D { x: x.mul(0.0009), y: z.cross(x).mul(0.0012), z, origin: z.mul(r + 0.0012) }
 }
+/// `x` held between `lo` and `hi`, slowing down over the last tenth of a radian at most instead of stopping dead.
+priv fn eased_in(x: f32, lo: f32, hi: f32) -> f32 {
+    let k = std.f32.min(0.10, 0.5 * (hi - lo))
+    if x > hi - k { return hi - k * std.f32.exp((hi - k - x) / k) }
+    if x < lo + k { return lo + k * std.f32.exp((x - lo - k) / k) }
+    x
+}
+/// Yaw and tilt of `p` seen from between the eyes, in the frame of the head.
+priv fn sight(head: bloodshot.Transform3D, f: Face, p: bloodshot.V3) -> (f32, f32) {
+    let d = local(head, p).sub(f.right.at.add(f.left.at).mul(0.5))
+    (std.f32.atan2(d.x, std.f32.max(d.z, 0.01)), std.f32.atan2(d.y, std.f32.max(d.length(), 0.001)))
+}
+/// How far the hero's eyes turn in the head, in radians. The lids leave 0.36 above the middle of the ball and 0.40
+/// below, the iris is 0.40 in radius and rests 0.09 low: beyond these limits it slides under a lid and the eye turns white.
+priv const EYE_SIDE: f32 = 0.34
+priv const EYE_DOWN: f32 = -0.20
+priv const EYE_UP: f32 = 0.27
+/// The most the eyes turn away from the lens, sideways and up: in a profile, or seen from below, the iris would go round the ball.
+/// They give in by at most 0.20 past straight ahead.
+priv const LENS_SIDE: f32 = 0.85
+priv const LENS_UP: f32 = 0.58
+/// The point the hero's eyes really reach when they want `look`.
+priv fn reached(head: bloodshot.Transform3D, f: Face, look: bloodshot.V3, lens: bloodshot.V3) -> bloodshot.V3 {
+    let (yaw, tilt) = sight(head, f, look)
+    let (side, below) = sight(head, f, lens)
+    let lo = std.f32.max(-EYE_SIDE, std.f32.min(side - LENS_SIDE, 0.20))
+    let hi = std.f32.min(EYE_SIDE, std.f32.max(side + LENS_SIDE, -0.20))
+    let y = eased_in(yaw, lo, hi)
+    let t = eased_in(tilt, EYE_DOWN, std.f32.min(EYE_UP, std.f32.max(below + LENS_UP, 0.0)))
+    let mid = f.right.at.add(f.left.at).mul(0.5)
+    let far = std.f32.max(local(head, look).sub(mid).length(), 0.30)
+    let rise = std.f32.sin(t) / std.f32.cos(t)
+    let flat = std.f32.sqrt(1.0 - rise * rise)
+    head.point(mid.add(v(std.f32.sin(y) * flat, rise, std.f32.cos(y) * flat).mul(far)))
+}
+/// What a gaze adds to the upper lids: they go down with the eyes and rise a little with them. Same unit as `shut`.
+priv fn lid_follow(head: bloodshot.Transform3D, f: Face, look: bloodshot.V3) -> f32 {
+    if f.dark { return 0.0 }
+    let (_, tilt) = sight(head, f, look)
+    if tilt < 0.0 { -0.60 * tilt / (LID_OPEN - LID_SHUT) } else { -0.10 * ease((tilt - 0.20) / 0.07) }
+}
 /// Aim an eyeball at `look`, within what an eye can do.
 priv fn gaze(head: bloodshot.Transform3D, e: Eye, look: bloodshot.V3) -> bloodshot.Transform3D {
     let d = local(head, look).sub(e.at)
@@ -271,10 +312,10 @@ priv fn gaze(head: bloodshot.Transform3D, e: Eye, look: bloodshot.V3) -> bloodsh
     let x = v(0.0, 1.0, 0.0).cross(z).unit()
     head.compose(bloodshot.Transform3D { x, y: z.cross(x), z, origin: e.at })
 }
-priv fn face_at(mut s: bloodshot.Scene3D, f: Face, a: bloodshot.Transform3D, b: bloodshot.Transform3D, look: bloodshot.V3, brow: f32) {
+priv fn face_at(mut s: bloodshot.Scene3D, f: Face, a: bloodshot.Transform3D, b: bloodshot.Transform3D, look: bloodshot.V3, look_b: bloodshot.V3, brow: f32) {
     for e in [f.right, f.left] {
         let from = gaze(a, e, look)
-        let to = gaze(b, e, look)
+        let to = gaze(b, e, look_b)
         s.moving_instance(e.ball, from, to, bloodshot.Material3D {
             albedo: v(0.94, 0.92, 0.89), albedo_map: f.iris, roughness: 0.45, specular_weight: 0.15, subsurface: 0.0006
             clearcoat: 1.0, coat_roughness: 0.03, coat_ior: 1.45

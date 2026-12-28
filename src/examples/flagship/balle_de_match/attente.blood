@@ -41,15 +41,10 @@ priv fn waiting_eyes(who: u8, u: f32) -> bloodshot.V3 {
     hero.add(d.mul(4.0)).lerp(SEEN_AHEAD, ease((u - 7.9) / 0.7))
 }
 
-/// Eyelids of the hero: 1 shut, about 0.5 a squint, 0 open, and below 0 the brows go up (-1 is the most).
+/// Eyelids of the hero: 0 open, and below 0 they rise (-1 is the most). No blink and no squint: at 30 pictures a second they read as a glitch.
 priv fn waiting_lids(clock: f32) -> f32 {
     let u = drawn_at(clock)
-    let base = row([[0.0f32, -0.2], [2.1, -0.3], [2.5, -1.0], [2.95, -0.7], [3.25, -0.9], [3.62, -0.8], [3.72, 0.45], [3.84, 0.10], [3.96, -0.95], [4.10, -0.85], [4.25, -0.35], [4.6, -0.2], [5.1, -0.4], [6.4, -0.6], [7.2, 0.0]], u)
-    for at in [2.72f32, 3.36, 5.60, 7.0] {
-        let k = ease((u - at) / 0.075) * (1.0 - ease((u - at - 0.095) / 0.14))
-        base += (1.0 - base) * k
-    }
-    base
+    row([[0.0f32, -0.2], [2.1, -0.3], [2.5, -1.0], [2.95, -0.7], [3.25, -0.9], [3.62, -0.8], [3.96, -0.95], [4.10, -0.85], [4.25, -0.35], [4.6, -0.2], [5.1, -0.4], [6.4, -0.6], [7.2, 0.0]], u)
 }
 
 /// The mouth of the hero, 0 shut to 1 wide: "huh?", from 7.05 to 7.50 of the film.

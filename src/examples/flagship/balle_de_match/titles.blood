@@ -69,9 +69,9 @@ priv fn line(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, 
     stage.type_line(mut v0, key, text, x, mid - 0.61 * pt, bloodshot.TypeStyle.new(pt, face, color))
 }
 
-priv const X: f32 = 46.0
-priv const HIGH: f32 = 36.0 // Before the serve: above the racket and the ball.
-priv const LOW: f32 = 446.0 // After the point: clear of the screen.
+priv const X: f32 = 26.0
+priv const HIGH: f32 = 74.0 // Before the serve: above the racket and the ball.
+priv const LOW: f32 = 788.0 // After the point: clear of the screen.
 priv const ROW: f32 = 30.0 // One line of the board per side.
 priv const PAD: f32 = 12.0
 priv const GAMES_W: f32 = 34.0
@@ -138,22 +138,22 @@ priv fn board(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: blood
 priv fn ending(mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32) {
     let dim = out(t, LOGO_IN, 0.7)
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { opacity: dim })
-    let _ = bloodshot.draw_panel_spec(mut v0, "dim", ui.Rect.new(0.0, 0.0, 960.0, 540.0), bloodshot.PanelSpec { fill: ui.Color.srgb(8u8, 6u8, 9u8, 0.64) })
+    let _ = bloodshot.draw_panel_spec(mut v0, "dim", ui.Rect.new(0.0, 0.0, 540.0, 960.0), bloodshot.PanelSpec { fill: ui.Color.srgb(8u8, 6u8, 9u8, 0.64) })
     stage.layer_end(v0)
 
     let wide: f32 = 300.0
     let tall = wide * 444.0 / 568.0
-    let top: f32 = 122.0
+    let top: f32 = 323.0
     let rise = out(t, LOGO_IN, 0.75)
     let size = 0.90 + 0.10 * rise + 0.012 * ui.clamp01((t - LOGO_IN) / 2.0)
-    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { sx: size, sy: size, anchor_x: 480.0, anchor_y: top + 0.5 * tall, opacity: ui.clamp01((t - LOGO_IN) / 0.16) })
-    stage.image(MARK_SLOT, ui.Rect.new(480.0 - 0.5 * wide, top, wide, tall), 1.0)
+    stage.layer_begin(v0, bloodshot.gpu.LayerTransform { sx: size, sy: size, anchor_x: 270.0, anchor_y: top + 0.5 * tall, opacity: ui.clamp01((t - LOGO_IN) / 0.16) })
+    stage.image(MARK_SLOT, ui.Rect.new(270.0 - 0.5 * wide, top, wide, tall), 1.0)
     stage.layer_end(v0)
 
     let word = out(t, LOGO_IN + 0.16, 0.7)
     let word_w: f32 = 330.0
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: 22.0 * (1.0 - word), opacity: ui.clamp01((t - LOGO_IN - 0.16) / 0.18) })
-    stage.image(WORD_SLOT, ui.Rect.new(480.0 - 0.5 * word_w, top + tall + 16.0, word_w, word_w * 92.0 / 740.0), 1.0)
+    stage.image(WORD_SLOT, ui.Rect.new(270.0 - 0.5 * word_w, top + tall + 16.0, word_w, word_w * 92.0 / 740.0), 1.0)
     stage.layer_end(v0)
 }
 

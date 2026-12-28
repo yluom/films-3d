@@ -14,7 +14,7 @@ priv const PLATE: f32 = 0.05
 priv struct ShowKit {
     top: bloodshot.MeshId, centre: bloodshot.MeshId, black: bloodshot.MeshId, bevel: bloodshot.MeshId, slope: bloodshot.MeshId, rim: bloodshot.MeshId, lines: bloodshot.MeshId
     band: bloodshot.MeshId, gap: bloodshot.MeshId, wings: bloodshot.MeshId, heart: bloodshot.MeshId, edges: bloodshot.MeshId
-    names: bloodshot.MeshId, marks: bloodshot.MeshId, sign: bloodshot.MeshId, cords: bloodshot.MeshId, tape: bloodshot.MeshId, veil: bloodshot.Map3D
+    names: bloodshot.MeshId, marks: bloodshot.MeshId, sign: bloodshot.MeshId, cords: bloodshot.MeshId, threads: bloodshot.MeshId, tape: bloodshot.MeshId, veil: bloodshot.Map3D
     name: bloodshot.Map3D, name_cut: bloodshot.Map3D, mark: bloodshot.Map3D, mark_cut: bloodshot.Map3D
     print: bloodshot.Map3D, print_cut: bloodshot.Map3D
     wing_fade: bloodshot.Map3D, heart_fade: bloodshot.Map3D, band_fade: bloodshot.Map3D, gap_fade: bloodshot.Map3D
@@ -182,8 +182,25 @@ priv fn show_posts(mut m: bloodshot.Mesh3D, mut lines: bloodshot.Mesh3D) {
     }
 }
 
-/// The net as a dark veil of even coverage. Threads of 0.8 mm every 8 mm are thinner than a pixel here, and moving past the
-/// lens they beat against the pixel grid; what a broadcast lens records of a net is its shade.
+/// The threads of the net, 1.3 mm every 12 mm. Real ones are finer, and thinner than a pixel here: these hold on screen.
+priv fn show_threads() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let t: f32 = 0.00065
+    for i in 0..150 {
+        let z = -0.894 + 0.012 * i.to_f32()
+        m.push_box(v(-t, 0.001, z - t), v(t, NET - 0.012 + sag(z), z + t), 1.0)
+    }
+    for j in 0..12 {
+        let k = (j.to_f32() + 0.4) / 12.0
+        for i in 0..16 {
+            let a = -0.898 + 1.796 * i.to_f32() / 16.0
+            let b = -0.898 + 1.796 * (i + 1).to_f32() / 16.0
+            m.push_strut(v(0.0, k * (NET - 0.012 + sag(a)), a), v(0.0, k * (NET - 0.012 + sag(b)), b), t, t)
+        }
+    }
+    m
+}
+/// The shade of the net between its threads: a thin veil, which holds its body where the threads are far away.
 priv fn show_cords() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
     for i in 0..24 {
@@ -296,7 +313,7 @@ priv fn show_kit(mut g: bloodshot.Geometry3D) -> ShowKit needs { std.sys.Fs, std
         wing_fade: fade_map(mut g, .Wing)?, heart_fade: fade_map(mut g, .Heart)?, band_fade: fade_map(mut g, .Band)?, gap_fade: fade_map(mut g, .Gap)?
         top: g.add(move top), centre: g.add(move centre), black: g.add(move black), bevel: g.add(move bevel), slope: g.add(move slope), rim: g.add(move rim), lines: g.add(move lines)
         band: g.add(move band), gap: g.add(move gap), wings: g.add(move wings), heart: g.add(move heart), edges: g.add(move edges)
-        names: g.add(apron_names()), marks: g.add(apron_marks()), sign: g.add(sign()), cords: g.add(show_cords()), tape: g.add(table_tape())
+        names: g.add(apron_names()), marks: g.add(apron_marks()), sign: g.add(sign()), cords: g.add(show_cords()), threads: g.add(show_threads()), tape: g.add(table_tape())
     }
 }
 
@@ -327,7 +344,8 @@ priv fn place_show_table(mut s: bloodshot.Scene3D, k: ShowKit, glow: f32) {
     s.instance(k.names, still, decal(k.name, k.name_cut, 1.3 * on))
     s.instance(k.marks, still, decal(k.mark, k.mark_cut, 0.6 * on))
     s.instance(k.sign, still, decal(k.print, k.print_cut, 0.75 * on))
-    s.instance(k.cords, still, bloodshot.Material3D { alpha_map: k.veil, ..paint(12u8, 12u8, 14u8, 0.7) })
+    s.instance(k.cords, still, bloodshot.Material3D { alpha_map: k.veil, emission: v(0.030, 0.022, 0.050).mul(on), ..paint(70u8, 74u8, 96u8, 0.7) })
+    s.instance(k.threads, still, bloodshot.Material3D { emission: v(0.075, 0.055, 0.125).mul(on), ..paint(128u8, 132u8, 160u8, 0.7) })
     s.instance(k.tape, still, bloodshot.Material3D { emission: v(0.85, 0.22, 0.80).mul(on), ..paint(235u8, 120u8, 225u8, 0.7) })
 }
 

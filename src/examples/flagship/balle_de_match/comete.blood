@@ -165,25 +165,31 @@ priv fn landing(r: Rally) -> (f32, bloodshot.V3) {
     for e in r.events { if e.by == 0u8 && e.w > WIN_W { return (e.w, e.p) } }
     (99.0, v(0.0, 0.0, 0.0))
 }
-/// The wide shot: a tail of light on the ball, waves that run over the table from the bounce, and the ball thrown on.
-priv fn relaunch(r: Rally, bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, w: f32) {
+/// The wide shot: a tail of light on the ball, up to where the exposure leaves it at `w1`, waves that run over the table from the bounce, and the ball thrown on.
+priv fn relaunch(r: Rally, bead: bloodshot.MeshId, mut s: bloodshot.Scene3D, w: f32, w1: f32) {
     let (hit, where_) = landing(r)
     let after = w - hit
     let fire = if after < 0.0 { 1.0 } else { 1.9 }
     let long = if after < 0.0 { 0.055 } else { 0.085 }
-    // The tail, drawn with the length and the width of what the eye keeps.
-    for k in 0..3u64 {
-        let shift = [0.0f32, 0.017, -0.017][k]
-        let tone = [v(3.4, 3.6, 4.2), v(4.8, 0.12, 2.1), v(0.40, 1.9, 5.4)][k].mul(0.55 * fire)
-        for j in 0..26u64 {
-            let u = j.to_f32() / 26.0
-            let g = 0.0008 + long * u
-            let h = 0.0008 + long * (u + 1.0 / 26.0)
-            if w - h < WIN_W { break }
-            let wave = shift * std.f32.cos(std.f32.TAU * 14.0 * (w - g)) * (1.0 + u)
-            let wave2 = shift * std.f32.cos(std.f32.TAU * 14.0 * (w - h)) * (1.0 + u)
-            let lift = if k == 0 { 0.0 } else { 0.5 * shift }
-            streak(bead, mut s, ball_at(r, w - g).add(v(0.0, wave + lift, 0.0)), ball_at(r, w - h).add(v(0.0, wave2 + lift, 0.0)), (if k == 0 { 0.016 } else { 0.009 }) * (1.0 - u), tone.mul((1.0 - u) * (1.0 - u)))
+    // The tail: hairs of light that leave the ball and close behind it. They overlap, so each is one smooth line, and
+    // they stay thin where the ball passes the lens: a wide one reads as a flat ribbon.
+    for k in 0..15u64 {
+        let turn = 2.399963 * k.to_f32()
+        let off = R * 0.86 * std.f32.sqrt((k.to_f32() + 0.5) / 15.0)
+        let own = long * (0.45 + 0.55 * chance(4000u32 + k.to_u32()))
+        let tone = [v(3.4, 3.6, 4.2), v(4.8, 0.12, 2.1), v(0.40, 1.9, 5.4)][k % 3].mul(0.60 * fire)
+        for j in 0..44u64 {
+            let u = j.to_f32() / 44.0
+            let g = 0.0004 + own * u
+            let h = 0.0004 + own * (u + 1.9 / 44.0)
+            if w1 - h < WIN_W { break }
+            // The topspin winds the hairs round the way of the ball, and they draw together at the end.
+            let a = turn + 26.0 * g
+            let b = turn + 26.0 * h
+            let ra = off * (1.0 - 0.75 * u)
+            let p = ball_at(r, w1 - g).add(v(0.0, ra * std.f32.cos(a), ra * std.f32.sin(a)))
+            let q = ball_at(r, w1 - h).add(v(0.0, ra * std.f32.cos(b), ra * std.f32.sin(b)))
+            streak(bead, mut s, p, q, 0.0021 * (1.0 - 0.8 * u), tone.mul((1.0 - u) * (1.0 - u)))
         }
     }
     if after <= 0.0 || after > 0.45 { return }

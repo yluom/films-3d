@@ -293,10 +293,12 @@ priv fn place_crowd(k: Crowd, mut s: bloodshot.Scene3D, l: LedState) {
     s.instance(k.bodies[0], chair, suit)
     for e in 0..2 { s.instance(k.bent[e], chair.compose(bloodshot.Transform3D.at(shoulder(true, if e == 0 { -1.0 } else { 1.0 }))).pitch(-0.42), suit) }
     // Edge light from behind the last row, one long batten a stand.
-    let cold = v(0.30, 0.56, 1.0).mul(9.0 * l.crowd * l.show)
+    // The stand under the lens stays a dark row of heads against the show.
+    let near = if l.film < CUT_TABLE { after_hit(l) } else { 0.0 }
+    let cold = v(0.30, 0.56, 1.0).mul(9.0 * l.crowd * l.show * (1.0 + 1.0 * l.gala * ramp(BIG_HIT - 0.01, BIG_HIT, l.film) + 3.0 * l.flash))
     s.project(k.card, bloodshot.Spot3D { center: at(0.0, 4.4, -9.6), aim: at(0.0, 1.2, -7.1), width: 12.0, height: 0.15, inner_deg: 14.0, outer_deg: 34.0, scatter: 0.0 }.irradiance_at_aim(cold))
     for e in [-1.0f32, 1.0] {
-        s.project(k.card, bloodshot.Spot3D { center: at(e * 12.9, 4.6, 0.0), aim: at(e * 11.3, 1.0, 0.0), width: 10.0, height: 0.15, inner_deg: 12.0, outer_deg: 22.0, scatter: 0.0 }.irradiance_at_aim(if e < 0.0 { cold } else { v(0.42, 0.62, 1.0).mul(9.0 * l.crowd * l.show) }))
+        s.project(k.card, bloodshot.Spot3D { center: at(e * 12.9, 4.6, 0.0), aim: at(e * 11.3, 1.0, 0.0), width: 10.0, height: 0.15, inner_deg: 12.0, outer_deg: 22.0, scatter: 0.0 }.irradiance_at_aim(if e < 0.0 { v(0.30, 0.56, 1.0).mul(9.0 * l.crowd * l.show * (1.0 - 0.85 * near)) } else { v(0.42, 0.62, 1.0).mul(9.0 * l.crowd * l.show * (1.0 + 3.0 * l.flash)) }))
     }
 }
 

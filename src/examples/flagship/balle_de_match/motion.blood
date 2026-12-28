@@ -374,13 +374,14 @@ priv fn inside(sh: bloodshot.V3, g: Grip, b: Build, pole: bloodshot.V3, front: b
     if deep > 0.0 { 6000.0 * deep * deep } else { 0.0 }
 }
 priv const SEEN_AHEAD: bloodshot.V3 = bloodshot.V3 { x: 2.05, y: 0.32, z: -0.05 }
-/// 0 while the server looks across the net, 1 once the eyes are on the ball.
-priv fn server_eyes(w: f32) -> f32 { ease((w - TOSS_W + 0.42) / 0.26) }
-/// The server's lids: 0 open, 1 shut. One blink in the close-up, one while rising after the serve.
-priv fn blink(w: f32) -> f32 {
-    let k: f32 = 0.0
-    for at in [0.62f32, SERVE_W + 0.42] { k = std.f32.max(k, ease((w - at) / 0.075) * (1.0 - ease((w - at - 0.095) / 0.14))) }
-    std.f32.max(k, 0.42 * shout(w))
+/// 0 while the server looks across the net, 1 once the eyes are on the ball: they leave just before the head turns to the
+/// hand. Until then the ball lies beyond the corner of the eyes.
+priv fn server_eyes(w: f32) -> f32 { ease((w - TOSS_W + 0.27) / 0.20) }
+/// Sweep the eyes at `from` from the point `a` to the point `b`. The direction turns evenly even when one point is far and the other near.
+priv fn sweep(from: bloodshot.V3, a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 {
+    let p = a.sub(from)
+    let q = b.sub(from)
+    from.add(p.unit().lerp(q.unit(), u).unit().mul(1.0 / ((1.0 - u) / p.length() + u / q.length())))
 }
 /// How wide the winner shouts, 0 to 1: "tcho" with the fist at the chest, "le" wider with the second pump, then a smile.
 priv fn shout(w: f32) -> f32 {
@@ -389,13 +390,13 @@ priv fn shout(w: f32) -> f32 {
     // Then a broad open smile until the cut.
     std.f32.max(std.f32.max(tcho, le), 0.45 * ease((w - 6.06) / 0.16) * (1.0 - ease((w - 6.86) / 0.3)))
 }
-/// What a player's eyes follow.
-priv fn eyes_on(rally: Rally, by: u8, w: f32) -> bloodshot.V3 {
+/// What a player's eyes, at `from`, follow.
+priv fn eyes_on(rally: Rally, by: u8, w: f32, from: bloodshot.V3) -> bloodshot.V3 {
     let last: f32 = 0.0
     for e in rally.events { if e.by != 0u8 { last = std.f32.max(last, e.w) } }
     let ball = ball_at(rally, std.f32.min(w, last + (if by == 1u8 { 0.95 } else { 0.90 })))
     // The winner follows the ball to the barrier, then shouts to the stands.
-    if by == 1u8 { SEEN_AHEAD.lerp(ball, server_eyes(w + 0.05)).lerp(v(2.6, 1.05, 0.9), ease((w - 5.30) / 0.14)) } else { ball }
+    if by == 1u8 { sweep(from, SEEN_AHEAD, ball, server_eyes(w)).lerp(v(2.6, 1.05, 0.9), ease((w - 5.30) / 0.14)) } else { ball }
 }
 /// The elbow hinge direction: from the straight line out to the elbow.
 priv fn bend(a: bloodshot.V3, e: bloodshot.V3, h: bloodshot.V3) -> bloodshot.V3 {

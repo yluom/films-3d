@@ -7,18 +7,18 @@ priv struct Hair { mesh: bloodshot.MeshId, cap: bloodshot.MeshId, look: bloodsho
 
 /// The skull as a radius by direction, so that a combed hair never enters the head.
 priv struct Skull { r: Vec<f32> }
-priv const TURNS: u64 = 72
+priv const HAIR_TURNS: u64 = 72
 priv const TIERS: u64 = 36
 priv const MIDDLE: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.055, z: 0.040 }
 priv fn skull_cell(p: bloodshot.V3) -> (f32, f32, f32) {
     let d = p.sub(MIDDLE)
     let r = std.f32.max(d.length(), 0.001)
-    let a = (std.f32.atan2(d.x, d.z) / std.f32.TAU + 0.5) * TURNS.to_f32()
+    let a = (std.f32.atan2(d.x, d.z) / std.f32.TAU + 0.5) * HAIR_TURNS.to_f32()
     let b = std.f32.acos(std.f32.clamp(d.y / r, -1.0, 1.0)) / std.f32.PI * (TIERS - 1).to_f32()
     (r, a, b)
 }
 priv fn skull(m: bloodshot.Mesh3D) -> Skull {
-    let r = Vec.filled<f32>(TURNS * TIERS, 0.0)
+    let r = Vec.filled<f32>(HAIR_TURNS * TIERS, 0.0)
     for f in 0..(m.indices.len() / 3) {
         let a = m.positions[m.indices[f * 3].to_u64()]
         let b = m.positions[m.indices[f * 3 + 1].to_u64()]
@@ -27,14 +27,14 @@ priv fn skull(m: bloodshot.Mesh3D) -> Skull {
             let p = a.lerp(b, i.to_f32() / 4.0).add(c.sub(a).mul(j.to_f32() / 4.0))
             if std.f32.abs(p.x) > 0.0725 { continue }
             let (far, x, y) = skull_cell(p)
-            let at = ((y + 0.5).to_u64() % TIERS) * TURNS + (x + 0.5).to_u64() % TURNS
+            let at = ((y + 0.5).to_u64() % TIERS) * HAIR_TURNS + (x + 0.5).to_u64() % HAIR_TURNS
             r[at] = std.f32.max(r[at], far)
         } }
     }
     // Around the pole one direction covers many cells.
-    for y in 0..TIERS { for x in 0..TURNS {
+    for y in 0..TIERS { for x in 0..HAIR_TURNS {
         let k: u64 = 1
-        while r[y * TURNS + x] == 0.0 && k < TURNS { r[y * TURNS + x] = r[y * TURNS + (x + k) % TURNS]; k += 1 }
+        while r[y * HAIR_TURNS + x] == 0.0 && k < HAIR_TURNS { r[y * HAIR_TURNS + x] = r[y * HAIR_TURNS + (x + k) % HAIR_TURNS]; k += 1 }
     } }
     Skull { r: move r }
 }
@@ -44,8 +44,8 @@ priv fn skull_at(s: Skull, p: bloodshot.V3) -> f32 {
     let y0 = std.num.min(y.to_u64(), TIERS - 2)
     let u = x - x0.to_f32()
     let w = y - y0.to_f32()
-    let row0 = mix(s.r[y0 * TURNS + x0 % TURNS], s.r[y0 * TURNS + (x0 + 1) % TURNS], u)
-    let row1 = mix(s.r[(y0 + 1) * TURNS + x0 % TURNS], s.r[(y0 + 1) * TURNS + (x0 + 1) % TURNS], u)
+    let row0 = mix(s.r[y0 * HAIR_TURNS + x0 % HAIR_TURNS], s.r[y0 * HAIR_TURNS + (x0 + 1) % HAIR_TURNS], u)
+    let row1 = mix(s.r[(y0 + 1) * HAIR_TURNS + x0 % HAIR_TURNS], s.r[(y0 + 1) * HAIR_TURNS + (x0 + 1) % HAIR_TURNS], u)
     mix(row0, row1, w)
 }
 /// `p` pushed out until it clears the skull by `room`.

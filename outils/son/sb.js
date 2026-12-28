@@ -1,0 +1,4 @@
+const fs=require('fs'),{execFileSync}=require('child_process');const [,,out,...names]=process.argv;const A='audio-search-script/1.0';
+for(const n of names){const u=`https://www.scottbuckley.com.au/library/${n}/`;const h=execFileSync('curl',['-sL','-m','40','-A',A,u],{encoding:'utf8',maxBuffer:1e8});fs.writeFileSync(`${out}/../pages/sb_${n}.html`,h);
+const m=[...new Set(h.match(/https?:\/\/[^"' ]+\.mp3/g)||[])];const t=h.replace(/<script[\s\S]*?<\/script>/g,'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');const i=t.search(/CC.BY 4|Attribution 4/);console.log('#',n,m[0],'|',(h.match(/og:description" content="([^"]*)/)||[])[1]?.slice(0,230),'| lic:',t.slice(Math.max(0,i-60),i+60));
+if(m[0]&&/^https:\/\/www\.scottbuckley\.com\.au\//.test(m[0].replace('http:','https:'))&&!fs.existsSync(`${out}/${n}.mp3`))execFileSync('curl',['-sL','-m','90','-A',A,'-o',`${out}/${n}.mp3`,m[0].replace('http:','https:')]);execFileSync('sleep',['1'])}

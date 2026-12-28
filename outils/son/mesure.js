@@ -1,0 +1,8 @@
+const fs=require('fs'),{spawnSync}=require('child_process');const W=__dirname+'/../';const C=fs.readFileSync(W+'contacts.txt','utf8').trim().split('\n').map(l=>l.split(' '));
+const dec=(f,af)=>{const b=spawnSync('ffmpeg',['-v','error','-i',f,'-af',af,'-ac','1','-ar','48000','-f','f32le','-'],{maxBuffer:1e9}).stdout;return new Float32Array(b.buffer,b.byteOffset,b.length>>2)};
+const db=(x,a,b)=>{let s=0;a=Math.max(0,Math.round(a*48000));b=Math.min(x.length,Math.round(b*48000));for(let i=a;i<b;i++)s+=x[i]*x[i];return 10*Math.log10(s/(b-a)+1e-12)};
+for(const f of process.argv.slice(2)){console.log('=== '+f.split('/').pop());const e=spawnSync('ffmpeg',['-nostats','-hide_banner','-i',f,'-af','ebur128=peak=true:framelog=quiet','-f','null','-'],{encoding:'utf8'}).stderr;console.log((e.match(/ (I|LRA|Peak): +[-\d.]+ \S+/g)||[]).join(' '));
+const B=[[20,120],[120,400],[400,2000],[2000,6000],[6000,16000]];const T=B.map(([a,b])=>dec(f,`highpass=f=${a},highpass=f=${a},lowpass=f=${b},lowpass=f=${b}`));console.log(B.map((b,i)=>b.join('-')+' '+db(T[i],0,99).toFixed(1)).join(' | '));
+const h=T[3],p=dec(f,'highpass=f=300,highpass=f=300,lowpass=f=8000'),x=dec(f,'anull');const pk=(x,t)=>{let m=-99;for(let s=t-.004;s<t+.02;s+=.001)m=Math.max(m,db(x,s,s+.005));return m};
+console.log('contacts:',C.map(c=>{const t=+c[1];return `${t.toFixed(2)}${c[2]=='0'?'t':'r'} +${(pk(h,t)-db(h,t-.1,t-.02)).toFixed(0)}/${(pk(p,t)-db(p,t-.1,t-.02)).toFixed(0)}`}).join(' '));
+const o=[];for(let t=0;t<28.3;t+=.25)o.push((t%1?'':'['+t+'] ')+db(x,t,t+.25).toFixed(0)+'/'+db(p,t,t+.25).toFixed(0));console.log(o.join(' '))}

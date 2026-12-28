@@ -1,0 +1,4 @@
+#!/bin/bash
+A=/chemin/vers/stj-3d/atelier; W=$A/son; cp $W/clips/*.wav $A/arbre_son/assets/club/son/; cd $A/arbre_son; o=$(./scripts/bloodshot build balle_de_match </dev/null 2>&1); echo "$o" | grep -E -A6 'reject|error' | head -30; echo "$o" | grep -q 'ok: built' || exit 1
+./target/balle_de_match --audio-out $W/$1.wav 2>&1 | grep -v 'audio-out'; node $W/outils/mesure.js $W/$1.wav; ./scripts/bloodshot qa --audio $W/$1.wav --json 2>&1 | grep -oE '"(click_times_ms|clipped_samples|stereo_correlation)":(\[[^]]*\]|[^,]*)'
+ffmpeg -v error -y -i $W/$1.wav -c:a aac_at -b:a 192k $W/t.m4a; ffmpeg -nostats -i $W/t.m4a -af ebur128=peak=true:framelog=quiet -f null - 2>&1 | grep Peak:; ffmpeg -v error -y -i $W/$1.wav -lavfi "aformat=channel_layouts=mono,showspectrumpic=s=1700x420:legend=0:stop=12000:scale=log:gain=2" $W/pages/$1.png

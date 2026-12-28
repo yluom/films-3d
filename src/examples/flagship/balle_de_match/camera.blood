@@ -187,3 +187,38 @@ priv fn camera(p: Flightpath, t: f32) -> bloodshot.Camera3D {
 }
 
 priv fn glide1(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+/// 9:16 viewfinder. Shift the aim in units of the original field height.
+priv fn portrait_lens(c: bloodshot.Camera3D, width: f32, dx: f32, dy: f32) -> bloodshot.Camera3D {
+    let dir = c.target.sub(c.eye)
+    let right = dir.cross(v(0.0, 1.0, 0.0)).unit()
+    let up = right.cross(dir.unit())
+    let half = std.f32.tan(c.fov_y_deg * std.f32.PI / 360.0)
+    let aim = c.target.add(right.mul(dx).add(up.mul(dy)).mul(2.0 * half * dir.length()))
+    bloodshot.Camera3D { target: aim, fov_y_deg: std.f32.atan2(half * width, 1.0) * 360.0 / std.f32.PI, ..c }
+}
+
+priv fn phone(c: bloodshot.Camera3D, clock: f32) -> bloodshot.Camera3D {
+    if clock < 2.6 { return portrait_lens(c, 1.40, -0.22, 0.0) }
+    if clock < DARK_AT { return portrait_lens(c, 1.42, 0.0, -0.06) }
+    if clock < DARK_OUT {
+        let rise = ease((clock - 5.5) / 1.2)
+        return portrait_lens(c, 1.75 - 0.46 * rise, 0.07 * (1.0 - rise), -0.09 * rise)
+    }
+    if clock < 10.6 { return portrait_lens(c, 1.64, 0.04, -0.07) }
+    if clock < 12.9 { return portrait_lens(c, 1.55, 0.02, -0.06) }
+    if clock < MATCH_AT { return portrait_lens(c, 1.72, 0.0, -0.04) }
+    let t = clock - MATCH_AT
+    if t < CUT_SERVE { return portrait_lens(c, 1.88, -0.075, 0.01) }
+    if t < SERVE_OUT { return portrait_lens(c, 1.90, 0.0, 0.0) }
+    if t < CUT_DIVE { return portrait_lens(c, 1.78, 0.0, 0.0) }
+    if t < CUT_SPIN { return portrait_lens(c, 1.86, -0.11 * ease((t - CUT_DIVE) / DIVE_S), -0.06) }
+    if t < CUT_COUNTER { return portrait_lens(c, 1.36, 0.0, 0.0) }
+    if t < CUT_ROOF { return portrait_lens(c, 1.85, 0.19, -0.06) }
+    if t < CUT_WINNER { return portrait_lens(c, 1.94, 0.0, 0.0) }
+    if t < CUT_COMET { return portrait_lens(c, 1.95, -0.16, -0.12) }
+    if t < CUT_WIDE { return portrait_lens(c, 1.21, 0.125, 0.0) }
+    if t < CUT_JOY { return portrait_lens(c, 1.84, 0.0, 0.0) }
+    if t < CUT_LOGO { return portrait_lens(c, 1.70 + 0.47 * ease((t - CUT_JOY) / 1.4), -0.015, -0.035) }
+    return portrait_lens(c, 1.58, 0.0, -0.10)
+}
