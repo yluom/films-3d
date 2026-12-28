@@ -482,7 +482,7 @@ pub fn prologue_mood(t: f32) -> Mood {
     Mood { day: 0.0, hps: 1.0, bays, court, white: 0.9 * white_of(t), sweep: t - CUT_TABLE, gloss: if t >= CUT_TABLE && t < CUT_SHOW { 1.0 } else { 0.0 }, glow: if t < BIG_HIT - 0.005 { 0.0 } else { 0.45 + 0.55 * ramp(SHOW_ON, SHOW_ON + 0.25, t) + if t >= CUT_TABLE && t < CUT_SHOW { 0.55 * strike(t, CUT_TABLE, 0.25) + 0.20 * std.f32.sin(4.2 * (t - CUT_TABLE)) } else { 0.0 } }, dusk: if t >= CUT_BACK && t < BIG_HIT - 0.005 { BLACKOUT } else { blue_hour(t) }, club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
 }
 /// Hall lights of the match in the show look: no sodium, only a trace of dusk in the high windows.
-pub fn match_mood(t: f32) -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: (1.0 - 0.55 * shine(t)) * std.f32.min(sucked(t), 1.0), under: 1.0 - 0.95 * ride(t), names: 1.0 - ramp(4.32, 4.38, t) + ramp(4.74, 4.84, t), white: (0.58 + 0.22 * ramp(JOY_OUT - 0.02, JOY_OUT, t)) * sucked(t) + 0.40 * shine(t), won: t >= 9.9, dusk: 0.45, stands: true } }
+pub fn match_mood(t: f32) -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: (1.0 - 0.55 * shine(t)) * std.f32.min(sucked(t), 1.0), under: 1.0 - 0.95 * ride(t), names: 1.0 - ramp(4.32, 4.38, t) + ramp(4.90, 4.98, t), white: (0.58 + 0.22 * ramp(JOY_OUT - 0.02, JOY_OUT, t)) * sucked(t) + 0.40 * shine(t), won: t >= 9.9, dusk: 0.45, stands: true } }
 
 /// Film grade at film time `t`: the show has denser colour than the working hall, and takes over at `CUT_BACK`.
 pub fn film_grade(t: f32) -> bloodshot.gpu.CinemaGrade {

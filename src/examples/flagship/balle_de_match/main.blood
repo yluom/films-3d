@@ -119,7 +119,7 @@ impl bloodshot.Painter for Court {
             }
             if open {
                 if film_t < DARK_AT { bloodshot.salle_stj.place_chantier(r.works, mut stage.scene3d, r.card, film_t) }
-                if !dazzle { bloodshot.balle_de_match.titles.draw_switch(r.titles, mut v0, mut stage, film_t - bloodshot.salle_stj.BIG_HIT) }
+                bloodshot.balle_de_match.titles.draw_switch(r.titles, mut v0, mut stage, aired - bloodshot.salle_stj.film_at(bloodshot.salle_stj.BIG_HIT))
                 bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t, counted_at(r.rally))
                 return
             }

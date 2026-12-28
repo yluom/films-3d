@@ -31,9 +31,9 @@ priv const HUSH: f32 = bloodshot.salle_stj.film_at(bloodshot.salle_stj.BIG_HIT) 
 priv const TAPS: [f32; 2] = [4.32, 4.64]
 /// The show coming on, film seconds: white light, then the second accent.
 priv const SECOND: f32 = bloodshot.salle_stj.film_at(bloodshot.salle_stj.SHOW_ON)
-/// The switch in the picture flips this long after the hit; the two rackets touch, match seconds.
-priv const TOGGLE: f32 = 0.1167
-priv const TOGGLE_GAIN: f64 = 4.0
+/// The switch in the picture snaps this long after the hit (just before: the finger, then the light); the two rackets touch, match seconds.
+priv const TOGGLE: f32 = -0.035
+priv const TOGGLE_GAIN: f64 = 2.0
 priv const RACKETS: [f32; 2] = [12.54, 12.63]
 /// The buzz of the first picture is this far into its tape: the end of the film plays what comes just before it.
 priv const LOOP: f64 = 1.3
@@ -420,7 +420,7 @@ priv fn prologue(mut d: Desk, k: Shelf, until: f32) needs { std.sys.Fs, std.sys.
     impact(mut d, k, open, 1.40, 0.0)
     play_tape(mut d.works, k.switchboard, open, Reel { long: 1.85, up: 0.0004, down: 0.5, gain: 0.88 })
     play_tape(mut d.hits, k.slam, open, Reel { long: 1.2, up: 0.0004, down: 0.6, speed: 0.92, gain: 1.15 })
-    // Three pictures later the switch in the picture flips.
+    // The switch in the picture snaps one picture before the light.
     play_tape(mut d.hits, k.breaker, open + TOGGLE - BREAK_LAG[0], Reel { long: 0.16, up: 0.0004, down: 0.10, speed: 1.35, gain: TOGGLE_GAIN })
     accent(mut d, "m-coup", open, (SECOND - open).to_f64() + 0.06, 0.16, 1.15)
     // The second accent: the show starts, and the hall gets to its feet.

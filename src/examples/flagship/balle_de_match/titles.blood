@@ -12,6 +12,7 @@ priv const FONT: str = "assets/club/Montserrat-roman.woff2"
 
 /// The board comes in while the players face each other, before the serve, and stays until the logo.
 priv const BOARD_IN: f32 = -1.55
+priv const BOARD_OUT: f32 = 10.95 // Before the winner's racket rises behind it.
 /// "Balle de match" stands under the board until the toss, whose ball needs the place, and comes back for the last charge.
 priv const CALLS: [[f32; 2]; 2] = [[-0.60, 1.55], [7.18, 7.58]]
 priv const EXIT_S: f32 = 0.24
@@ -37,7 +38,7 @@ pub fn title_images() -> Vec<bloodshot.ImageSpec> {
     [
         bloodshot.ImageSpec { slot: MARK_SLOT, path: "assets/club/logo-mark-bare.png" }
         bloodshot.ImageSpec { slot: BALL_SLOT, path: "assets/club/logo-ball.png" }
-        bloodshot.ImageSpec { slot: WORD_SLOT, path: "assets/club/logo-word-open.png" }
+        bloodshot.ImageSpec { slot: WORD_SLOT, path: "assets/club/logo-word-rim.png" }
     ]
 }
 
@@ -263,9 +264,9 @@ priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloo
     }
     stage.layer_end(v0)
 
-    let wide: f32 = 178.0
+    let wide: f32 = 154.0
     let tall = wide * 444.0 / 568.0
-    let top: f32 = 138.0
+    let top: f32 = 135.0
     let size = std.f32.max(jelly(t - LOGO_IN + 0.02), 0.001) * (1.0 + 0.012 * ui.clamp01((t - LOGO_IN) / 2.0))
     let left = 270.0 - 0.5 * wide
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { sx: size, sy: size, anchor_x: 270.0, anchor_y: top + 0.5 * tall })
@@ -290,9 +291,9 @@ priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloo
     }
 
     let word = out(t, LOGO_IN + 0.12, 0.6)
-    let word_w: f32 = 312.0
+    let word_w: f32 = 300.0 // The letters; the picture has 30 of 758 more on each side for the rim.
     stage.layer_begin(v0, bloodshot.gpu.LayerTransform { ty: 18.0 * (1.0 - word), opacity: ui.clamp01((t - LOGO_IN - 0.12) / 0.14) })
-    stage.image(WORD_SLOT, ui.Rect.new(270.0 - 0.5 * word_w, top + tall + 8.0, word_w, word_w * 92.0 / 758.0), 1.0)
+    stage.image(WORD_SLOT, ui.Rect.new(270.0 - 0.5 * word_w * 818.0 / 758.0, top + tall + 8.0 - word_w * 30.0 / 758.0, word_w * 818.0 / 758.0, word_w * 152.0 / 758.0), 1.0)
     stage.layer_end(v0)
 
     if t < PAY_IN { return }
@@ -304,7 +305,7 @@ priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloo
         let _ = bloodshot.draw_panel_spec(mut v0, "shade.${i}", ui.Rect.new(0.0, y, 540.0, 5.0), bloodshot.PanelSpec { fill: ui.Color.srgb(14u8, 8u8, 30u8, 0.62 * std.f32.sqrt(k)) })
     }
     stage.layer_end(v0)
-    let (x, mid) = (270.0 - 0.5 * k.pay, 374.0f32)
+    let (x, mid) = (270.0 - 0.5 * k.pay, 364.0f32)
     let far = 1.0e6f32
     let pose = popping(t, PAY_IN, far, -3.0, 270.0, mid)
     stage.layer_begin(v0, pose)
@@ -312,9 +313,9 @@ priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloo
     stage.layer_end(v0)
     if t >= LEDS_IN {
         let w = k.leds + 34.0
-        stage.layer_begin(v0, popping(t, LEDS_IN, far, 1.0, 270.0, 461.0))
-        sticker(mut v0, "leds.box", ui.Rect.new(270.0 - 0.5 * w, 441.0, w, 40.0), 20.0, 3.5, MAGENTA, INK)
-        line(mut v0, mut stage, "leds", LEDS, 270.0 - 0.5 * k.leds, 461.0, LEDS_PT, k.heavy, WHITE)
+        stage.layer_begin(v0, popping(t, LEDS_IN, far, 1.0, 270.0, 451.0))
+        sticker(mut v0, "leds.box", ui.Rect.new(270.0 - 0.5 * w, 431.0, w, 40.0), 20.0, 3.5, MAGENTA, INK)
+        line(mut v0, mut stage, "leds", LEDS, 270.0 - 0.5 * k.leds, 451.0, LEDS_PT, k.heavy, WHITE)
         stage.layer_end(v0)
     }
     for i in 0..2u64 {
@@ -349,27 +350,37 @@ priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloo
 
 priv const PANELS: str = "PANNEAUX LED"
 priv const PANELS_PT: f32 = 25.0
-/// The switch goes over this long after the hit, and the pill leaves at `PILL_OUT`, before the second accent.
-priv const SNAP: f32 = 0.115
+/// Film seconds from the hit: the pill lights in the black, once the last eyes are shut, and leaves before the second accent.
+/// The switch goes over on the hit itself: the light answers it.
+priv const PILL_IN: f32 = -0.136
 priv const PILL_OUT: f32 = 0.88
 priv const GREY: ui.Color = ui.Color.srgb(120u8, 114u8, 138u8, 1.0)
 priv const GREEN: ui.Color = ui.Color.srgb(38u8, 214u8, 110u8, 1.0)
-/// The new lamps come on: a switch in the style of the board, on the far wall under the panels. `age` is the time since the hit.
+/// The new lamps come on: a switch in the style of the board, on the far wall under the panels. `age` is the film time since the hit.
 pub fn draw_switch(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, age: f32) {
-    if age < -0.005 || age >= PILL_OUT + EXIT_S { return }
+    if age < PILL_IN || age >= PILL_OUT + EXIT_S { return }
     let (high, long) = (62.0f32, 82.0f32)
     let wide = k.panels + long + 50.0
     let (x, y) = (270.0 - 0.5 * wide, 446.0f32)
     let mid = y + 0.5 * high
-    let on = age >= SNAP
-    let since = age - SNAP
-    // It is there on the first picture of the light, and jumps when the switch goes over.
-    let kick = if on { 0.13 * std.f32.exp(-9.0 * since) * std.f32.cos(17.0 * since) } else { 0.0 }
-    let pose = popping(age, -0.10, PILL_OUT, -2.0, 270.0, mid)
-    let shape = bloodshot.gpu.LayerTransform { sx: pose.sx * (1.0 + kick), sy: pose.sy * (1.0 + kick), ..pose }
+    let on = age >= -0.002
+    let since = std.f32.max(age, 0.0)
+    // Small and dim in the dark, it jumps when the switch goes over.
+    let kick = if on { 0.13 * std.f32.exp(-9.0 * since) * std.f32.cos(17.0 * since) } else { -0.12 }
+    let pose = popping(age, PILL_IN - 0.10, PILL_OUT, -2.0, 270.0, mid)
+    let shape = bloodshot.gpu.LayerTransform { sx: pose.sx * (1.0 + kick), sy: pose.sy * (1.0 + kick), opacity: if on { 1.0 } else { 0.62 }, ..pose }
     let (tx, ty) = (x + wide - long - 14.0, mid - 21.0)
-    let slide = if on { std.f32.min(0.55 + 0.45 * jelly(since + 0.03), 1.06) } else { 0.0 }
+    let slide = if on { std.f32.min(0.55 + 0.45 * jelly(since + 0.05), 1.06) } else { 0.0 }
     let knob = (tx + 21.0 + (long - 42.0) * slide, mid)
+    if !on {
+        // Its own faint light on the black.
+        stage.layer_begin(v0, shape)
+        for i in 0..14u64 {
+            let far = 4.0 + 3.6 * i.to_f32()
+            let _ = bloodshot.draw_panel_spec(mut v0, "switch.halo.$i", ui.Rect.new(x - far, y - far, wide + 2.0 * far, high + 2.0 * far), bloodshot.PanelSpec { radius: 0.5 * high + far, fill: ui.Color.srgb(96u8, 70u8, 190u8, 0.018) })
+        }
+        stage.layer_end(v0)
+    }
     // Rays fly from the knob when the current passes, behind the pill.
     let u = since / 0.30
     if on && u < 1.0 {
@@ -395,7 +406,7 @@ pub fn draw_switch(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: 
 
 /// Draws whatever belongs on the picture at match time `t`; the point is `counted` at that time. Call last, after the scene and the grade.
 pub fn draw_titles(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: f32, counted: f32) {
-    if t >= BOARD_IN && t < LOGO_IN { board(k, mut v0, mut stage, t, BOARD_IN, LOGO_IN - EXIT_S, counted) }
+    if t >= BOARD_IN && t < BOARD_OUT + EXIT_S { board(k, mut v0, mut stage, t, BOARD_IN, BOARD_OUT, counted) }
     if t >= SHOUT_IN && t < LOGO_IN { shouted(k, mut v0, mut stage, t) }
     if t >= LOGO_IN { ending(k, mut v0, mut stage, t) }
 }

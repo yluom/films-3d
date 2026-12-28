@@ -21,8 +21,8 @@ priv const PACES: u64 = 46
 priv fn paces() -> [Pace; 46] {
     [
         Pace { t: 0.0000, speed: 0.73150 }, Pace { t: 1.2000, speed: 0.73150 }, Pace { t: 1.5000, speed: 1.00000 }, Pace { t: 2.5000, speed: 1.00000 }
-        Pace { t: 2.6000, speed: 0.25000 }, Pace { t: 2.6650, speed: 0.19000 }, Pace { t: 2.7200, speed: 0.19000 }, Pace { t: 2.8800, speed: 0.62000 }
-        Pace { t: 3.0500, speed: 0.73280 }, Pace { t: 3.6500, speed: 0.73280 }, Pace { t: 3.8500, speed: 0.25000 }, Pace { t: 4.0500, speed: 0.47780 }
+        Pace { t: 2.6000, speed: 0.25000 }, Pace { t: 2.6650, speed: 0.34000 }, Pace { t: 2.7200, speed: 0.52000 }, Pace { t: 2.8800, speed: 0.70000 }
+        Pace { t: 3.0500, speed: 0.65927 }, Pace { t: 3.6500, speed: 0.65927 }, Pace { t: 3.8500, speed: 0.25000 }, Pace { t: 4.0500, speed: 0.47780 }
         Pace { t: 5.0300, speed: 0.47780 }, Pace { t: 5.1000, speed: 0.11752 }, Pace { t: 5.3600, speed: 0.11752 }, Pace { t: 5.5000, speed: 0.24000 }
         Pace { t: 5.5550, speed: 0.38000 }, Pace { t: 5.6000, speed: 0.38000 }, Pace { t: 5.7900, speed: 0.38000 }, Pace { t: 5.8300, speed: 0.13000 }
         Pace { t: 6.0700, speed: 0.13000 }, Pace { t: 6.1200, speed: 0.52813 }, Pace { t: 6.6200, speed: 0.52813 }, Pace { t: 6.7000, speed: 0.07000 }

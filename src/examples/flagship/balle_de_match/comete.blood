@@ -669,6 +669,34 @@ priv fn aura(p: Player, r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
     s.project(fx.card, bloodshot.Spot3D { center: floor.add(v(0.0, 2.6, 0.0)), aim: floor, width: 0.4, height: 0.4, inner_deg: 10.0, outer_deg: 30.0, scatter: 0.0 }.irradiance_at_aim(v(2.4, 0.10, 1.1).mul(2.2 * power * thin)))
 }
 
+/// The two players tap their rackets here, and the panels answer.
+priv const TAP_AT: f32 = 12.54
+/// A star of two pictures between the two blades.
+priv fn tap(one: Player, two: Player, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
+    let n = std.f32.floor((k.t0 - TAP_AT) * 30.0 + 0.35)
+    if n < 0.0 || n > 1.0 { return }
+    let on = racket_at(one, world(TAP_AT)).origin.lerp(racket_at(two, world(TAP_AT)).origin, 0.5)
+    let c = on.add(k.eye.sub(on).unit().mul(0.22)) // In front of the blades and the hands.
+    let z = k.eye.sub(c).unit()
+    let x = UP.cross(z).unit()
+    let y = z.cross(x)
+    let rad: f32 = if n < 0.5 { 0.18 } else { 0.115 }
+    for i in 0..3u64 {
+        let b = 0.2 + 0.3 * n + 0.17 * i.to_f32()
+        let (sn, cs) = (std.f32.sin(b), std.f32.cos(b))
+        let pose = bloodshot.Transform3D { x: x.mul(cs).add(y.mul(sn)), y: y.mul(cs).sub(x.mul(sn)), z, origin: c.add(z.mul(0.015 * i.to_f32())) }
+        let big = rad * [1.0f32, 0.72, 0.46][i]
+        s.instance(fx.star, pose.scaled(big, big, 0.05 * big), flat([MILK, PINK, MILK][i]))
+    }
+    for i in 0u32..8u32 {
+        let a = 0.2 + 0.3 * n + std.f32.TAU * (i.to_f32() + 0.35 * (chance(6011u32 + i) - 0.5)) / 8.0
+        let way = x.mul(std.f32.cos(a)).add(y.mul(std.f32.sin(a)))
+        let own = 0.8 + 0.4 * chance(6031u32 + i)
+        let from = own * (0.175 + 0.065 * n)
+        petal(fx, mut s, c.add(way.mul(from)), c.add(way.mul(from + own * (0.09 - 0.02 * n))), own * (0.021 - 0.006 * n), [PINK, MILK, ICE][(i % 3u32).to_u64()])
+    }
+}
+
 /// The ball of the match: placed, stretched and squashed. When it turns too far within the exposure its print stands still.
 priv fn show_ball(r: Rally, p: bloodshot.balle_de_match.props.Props, spin: bloodshot.balle_de_match.props.Spin, mut s: bloodshot.Scene3D, k: View) {
     let (w0, w1) = (world(k.t0), world(k.t1))
@@ -686,6 +714,7 @@ priv fn show_ball(r: Rally, p: bloodshot.balle_de_match.props.Props, spin: blood
 priv fn effects(r: Rally, one: Player, two: Player, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
     let t = k.t0
     let w = world(t)
+    if t >= CUT_LOGO { tap(one, two, fx, mut s, k) }
     if t >= CUT_JOY || w <= SERVE_W { return }
     let slow = t >= CUT_COMET && t < CUT_WIDE
     let beside = t >= CUT_SPIN && t < CUT_COUNTER
