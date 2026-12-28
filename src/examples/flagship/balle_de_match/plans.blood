@@ -20,7 +20,8 @@ priv fn serve_shot(shot: f32, t: f32) -> bloodshot.Camera3D {
         return bloodshot.Camera3D.photograph(eye.add(hand), face, face.sub(eye).length() - 0.09, 0.024, 0.048, 3.5)
     }
     let u = ui.clamp01((t - CUT_SERVE) / (SERVE_OUT - CUT_SERVE))
-    let eye = v(-0.72, 0.20, -0.14).lerp(v(-0.80, 0.15, -0.18), u).add(TOSS_RIDE)
+    // It opens low and well to the side of the face shot, and rises with the toss.
+    let eye = v(-0.84, -0.10, 0.06).lerp(v(-0.76, 0.175, -0.16).lerp(v(-0.80, 0.15, -0.18), u), ease((t - CUT_SERVE) / 0.80)).add(TOSS_RIDE)
     // The aim rises with the toss, so the top of the ball's way stays in the picture.
     let at = v(-1.66, 0.20, -0.66).lerp(v(-1.70, 0.35, -0.61), ease(u * 2.3)).add(TOSS_RIDE)
     bloodshot.Camera3D.photograph(eye.add(hand), at, at.sub(eye).length(), 0.024, 0.037 - 0.005 * u, 4.0)

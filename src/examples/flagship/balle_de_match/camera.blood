@@ -160,8 +160,9 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
     }
     if shot >= CUT_WIDE && shot < CUT_JOY {
         let u = (t - CUT_WIDE) / (CUT_JOY - CUT_WIDE)
-        let eye = v(3.98, 0.96, -1.48).lerp(v(3.72, 0.84, -1.45), u)
-        let aim = v(1.2, -0.03, -0.17)
+        // It starts on the visitor, then goes with him; the ball passes on the right of the lens, with floor between it and his racket.
+        let eye = v(3.98, 0.96, -1.42).lerp(v(3.72, 0.84, -1.09), u)
+        let aim = v(1.2, -0.03, 0.06).lerp(v(1.2, -0.03 - 0.16 * ease((t - 9.80) / 0.40), -0.26), ease((t - 9.05) / 0.70))
         return lens(eye.add(hand), aim, v(2.4, 0.2, -0.3), 24.0, 5.6, -2.0)
     }
     if shot >= CUT_JOY && shot < CUT_LOGO {
@@ -175,7 +176,8 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
     if shot >= CUT_LOGO {
         let u = (t - CUT_LOGO) / (FILM_S - CUT_LOGO)
         let near = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
-        return lens(v(0.35 - 0.35 * near, 2.5 - 0.35 * near, 5.9 - 1.25 * near), v(0.0, 1.52 + 0.06 * near, 0.0), v(0.0, 0.0, -0.3), 20.0, 8.0, 0.0)
+        // Level and low: the two players stand in front of the table, the texts keep the upper half.
+        return lens(v(0.20 - 0.20 * near, 0.94 - 0.09 * near, 4.45 - 0.45 * near), v(0.0, 1.36, 0.0), v(0.0, 0.3, 1.45), 20.0, 8.0, 0.0)
     }
     camera(p, t)
 }
@@ -210,8 +212,8 @@ priv fn phone(c: bloodshot.Camera3D, clock: f32) -> bloodshot.Camera3D {
     if clock < 12.9 { return portrait_lens(c, 1.55, 0.02, -0.06) }
     if clock < MATCH_AT { return portrait_lens(c, 1.72, 0.0, -0.04) }
     let t = clock - MATCH_AT
-    if t < CUT_SERVE { return portrait_lens(c, 1.88, -0.075, 0.01) }
-    if t < SERVE_OUT { return portrait_lens(c, 1.90, 0.0, 0.0) }
+    if t < CUT_SERVE { return portrait_lens(c, 1.88, -0.128 + 0.053 * ease((t - 0.45) / 0.45), 0.01) }
+    if t < SERVE_OUT { return portrait_lens(c, 1.90, -0.060 * (1.0 - ease((t - 1.80) / 0.40)), 0.0) }
     if t < CUT_DIVE { return portrait_lens(c, 1.78, 0.0, 0.0) }
     if t < CUT_SPIN { return portrait_lens(c, 1.86, -0.11 * ease((t - CUT_DIVE) / DIVE_S), -0.06) }
     if t < CUT_COUNTER { return portrait_lens(c, 1.36, 0.0, 0.0) }

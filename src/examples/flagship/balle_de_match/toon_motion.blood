@@ -36,10 +36,13 @@ priv fn toon_channels(k: [f32], width: u64) -> Vec<Vec<Key>> {
 priv fn toon_part_of(s: ToonScore) -> ToonScorePart {
     ToonScorePart { trunk: toon_channels(s.trunk.view_of(), 13), head: toon_channels(s.head.view_of(), 5), right: toon_channels(s.right.view_of(), 10), left: toon_channels(s.left.view_of(), 10), tray: toon_channels(s.tray.view_of(), 2), heels: toon_channels(s.heels.view_of(), 6), fly: toon_channels(s.fly.view_of(), 11), steps: s.steps.clone(), beat: s.beat }
 }
+/// Both players change place on the cut to the logo, so nothing is rounded across it.
+priv const MOVED_AT: f32 = 11.750
+priv fn toon_side(k: [Key], x: f32, t: f32) -> f32 { spline(k, if t < MOVED_AT { std.f32.min(x, MOVED_AT - 0.002) } else { std.f32.max(x, MOVED_AT + 0.002) }) }
 /// A channel with its corners rounded over two hundredths of a second.
 priv fn toon_read(k: [Key], t: f32) -> f32 {
     let h: f32 = 0.010
-    0.08 * (spline(k, t - 2.0 * h) + spline(k, t + 2.0 * h)) + 0.24 * (spline(k, t - h) + spline(k, t + h)) + 0.36 * spline(k, t)
+    0.08 * (toon_side(k, t - 2.0 * h, t) + toon_side(k, t + 2.0 * h, t)) + 0.24 * (toon_side(k, t - h, t) + toon_side(k, t + h, t)) + 0.36 * toon_side(k, t, t)
 }
 priv fn toon_three(k: Vec<Vec<Key>>, i: u64, t: f32) -> bloodshot.V3 { v(toon_read(k[i].view_of(), t), toon_read(k[i + 1].view_of(), t), toon_read(k[i + 2].view_of(), t)) }
 
@@ -73,6 +76,9 @@ priv fn toon_collar(d: bloodshot.V3, chest: bloodshot.Transform3D) -> (f32, f32)
     let ahead = d.dot(chest.z)
     (4.0 + 26.0 * ease((up + 0.10) / 0.60), 16.0 * ease((ahead - 0.15) / 0.50) - 12.0 * ease((-ahead - 0.05) / 0.45))
 }
+
+/// More lift for an upper arm above the horizontal only: the girdle then rises with it. The shoulders stay low otherwise.
+priv fn toon_raised(upper: bloodshot.V3, chest: bloodshot.Transform3D) -> f32 { 24.0 * ease(upper.unit().dot(chest.y) / 0.45) }
 
 /// What the free palm carries and what the eyes may follow.
 priv struct ToonWorld { ball: Vec<bloodshot.V3>, held: Vec<bloodshot.V3>, rate: f32 }
@@ -163,6 +169,12 @@ priv fn toon_figure_at(s: Side, b: Build, k: ToonScorePart, fixes: [ToonFix], o:
     let p = sh.add(want)
     let a = toon_three(k.right, 3, t)
     let pole = toon_beside(s, top.x, toon_three(k.right, 6, t))
+    let (el0, _, _, _) = toon_reach(sh, p, b, a, pole, 0.0)
+    let raised = toon_raised(el0.sub(sh), chest)
+    if raised > 0.0 {
+        sh = toon_shoulder_at(b, chest, stern, 1.0, l0 + up_r + raised, a0)
+        p = sh.add(want)
+    }
     let more: f32 = 0.0
     let spun: f32 = 0.0
     for f in fixes {
@@ -205,6 +217,11 @@ priv fn toon_figure_at(s: Side, b: Build, k: ToonScorePart, fixes: [ToonFix], o:
     let w = sl.add(to)
     let pl = toon_three(k.left, 6, t)
     let pole_l = toon_beside(s, top.x, v(pl.x, pl.y, -pl.z))
+    let raised_l = toon_raised(joint(sl, w, b.arm, b.fore, pole_l).sub(sl), chest)
+    if raised_l > 0.0 {
+        sl = toon_shoulder_at(b, chest, stern, -1.0, l1 + up_l + raised_l, a1)
+        w = sl.add(to)
+    }
     let al = toon_three(k.left, 3, t)
     let carry = std.f32.clamp(toon_read(k.tray[0].view_of(), t), 0.0, 1.0)
     let flat = toon_tray_hand(o.tray(t), o.tray(t).sub(sl))
@@ -412,7 +429,7 @@ priv fn sway_at(p: Player, w: f32) -> bloodshot.V3 {
 
 /// The normals of the blade at the five contacts, away from the hitter's side, and the side that hits.
 priv const NORMALS: [[f32; 4]; 5] = [[0.82f32, 0.50, -0.27, 1.0], [-0.61, 0.79, -0.05, -1.0], [0.84, -0.44, 0.30, 1.0], [-0.76, -0.55, 0.35, 1.0], [0.80, -0.42, 0.42, 1.0]]
-priv const FADES: [[f32; 2]; 5] = [[0.09f32, 0.10], [0.26, 0.28], [0.14, 0.10], [0.14, 0.12], [0.14, 0.10]]
+priv const FADES: [[f32; 2]; 5] = [[0.09f32, 0.10], [0.26, 0.28], [0.14, 0.10], [0.036, 0.12], [0.14, 0.10]]
 priv fn toon_hits_of(rally: Rally, who: u8) -> Vec<ToonHit> {
     let out: Vec<ToonHit> = []
     let i: u64 = 0
@@ -423,8 +440,15 @@ priv fn toon_hits_of(rally: Rally, who: u8) -> Vec<ToonHit> {
         if e.by == who { out.push(ToonHit { t: heard_at(e.w), p: ball_at(rally, e.w).sub(n.mul(DRAWN + 0.0066)), n: n.mul(q[3]), face: q[3], before: FADES[i][0], after: FADES[i][1] }) }
         i += 1
     }
+    // Fair play: the two rackets clap over the middle of the picture on "Ca brille !". Each blade stands on its own side.
+    let e: f32 = if who == 1u8 { 1.0 } else { -1.0 }
+    let across = v(0.75, 0.0, -0.66).unit().mul(e)
+    out.push(ToonHit { t: BUMP_AT, p: BUMP.sub(across.mul(0.0075)), n: across, face: 1.0, before: 0.10, after: 0.12 })
     out
 }
+/// The clap of the rackets in the logo shot, in match seconds, and its place.
+priv const BUMP_AT: f32 = 12.54
+priv const BUMP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.80, z: 1.62 }
 
 /// One of the two players of the match.
 priv fn toon_act(who: u8, rally: Rally, b: Build) -> Player {

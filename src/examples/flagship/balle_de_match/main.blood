@@ -137,6 +137,7 @@ impl bloodshot.Painter for Court {
                     if e == 0 && wall_behind(t) > 0.0 { bloodshot.salle_stj.shirt_light(r.leds, mut stage.scene3d, b[HEAD].origin, wall_behind(t)) }
                 }
             }
+            if t >= CUT_LOGO { for a in [0u64, 1] { bloodshot.salle_stj.eye_light(r.leds, mut stage.scene3d, bones_at(if a == 0 { r.one.play } else { r.two.play }, w0)[HEAD].origin, if t < BUMP_AT { 17.0 } else { 9.0 }, false) } } // Front light on both faces under the title.
             if t < SERVE_OUT { bloodshot.salle_stj.eye_light(r.leds, mut stage.scene3d, bones_at(r.one.play, w0)[HEAD].origin, if t < CUT_SERVE { 7.5 } else { 5.0 }, true) }
             let view = view_from(phone(if t < SERVE_OUT { serve_shot(t, t) } else { match_shot(r.path, t, t) }, film_t), t, t + shutter)
             show_ball(r.rally, r.props, r.spin, mut stage.scene3d, view)
