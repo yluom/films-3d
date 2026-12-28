@@ -1,0 +1,123 @@
+/// Essai corps. The two players alone in a small studio: bind pose, a low athletic pose, faces and grip.
+/// The other files here are copies of the ones in balle_de_match; only the namespace line differs.
+namespace bloodshot.essai_corps
+
+priv struct Studio { one: Flesh, two: Flesh, floor: bloodshot.MeshId, card: bloodshot.MeshId, grip: bloodshot.MeshId, blade: bloodshot.MeshId, bind: Vec<bloodshot.Transform3D>, low: Vec<bloodshot.Transform3D> }
+
+/// Knees near 110 degrees, trunk forward, racket forearm turned over.
+priv fn crouch(b: Build) -> Vec<bloodshot.Transform3D> {
+    let hips = v(-0.12, 0.545, 0.0)
+    let lean = v(0.62, 0.78, 0.0).unit()
+    let front = v(0.78, -0.62, 0.0)
+    let p1 = hips.add(lean.mul(b.waist))
+    let p2 = p1.add(lean.mul(b.rib))
+    let neck = p2.add(lean.mul(b.top))
+    let nod = v(0.45, 0.9, 0.0).unit()
+    let skull = neck.add(nod.mul(b.neck))
+    let out: Vec<bloodshot.Transform3D> = [bone(hips, p1, front), bone(p1, p2, front), bone(p2, neck, front), bone(neck, skull, front), bone(skull, skull.add(v(0.12, 1.0, 0.0)), v(1.0, -0.1, 0.0))]
+    let stern = neck.sub(lean.mul(0.045))
+    for f in [1.0f32, -1.0f32] {
+        let a = v(0.0, 0.0, f)
+        let sh = stern.add(a.mul(b.shoulder)).sub(lean.mul(0.01))
+        let wr = sh.add(if f > 0.0 { v(0.30, -0.22, 0.20) } else { v(0.32, -0.10, -0.02) })
+        let el = joint(sh, wr, b.arm, b.fore, v(-0.3, -1.0, f * 0.7))
+        let inside = wr.sub(el).unit().add(sh.sub(el).unit())
+        out.push(bone(stern.add(a.mul(0.02)), sh, front))
+        out.push(bone(sh, el, inside))
+        out.push(bone(el, wr, inside))
+        let to = if f > 0.0 { v(0.75, 0.55, 0.1) } else { v(0.8, 0.5, 0.25) }
+        out.push(bone(wr, wr.add(to), if f > 0.0 { v(0.35, -0.6, -0.5) } else { v(0.1, -0.3, 1.0) }))
+    }
+    for f in [1.0f32, -1.0f32] {
+        let hip = hips.add(v(0.0, -0.02, f * b.hip))
+        let an = v(-0.02 + 0.10 * f, b.ankle, f * 0.27)
+        let kn = joint(hip, an, b.thigh, b.shin, v(1.0, 0.0, f * 0.35))
+        let toe = an.add(v(0.96, 0.0, f * 0.28).unit().mul(b.ball)).sub(v(0.0, 0.058, 0.0))
+        let hint = kn.sub(hip.lerp(an, 0.5))
+        out.push(bone(hip, kn, hint))
+        out.push(bone(kn, an, hint))
+        out.push(bone(an, toe, UP))
+        out.push(bone(toe, toe.add(v(0.96, 0.0, f * 0.28)), UP))
+    }
+    out
+}
+priv fn seen(eye: bloodshot.V3, aim: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.024, focal, stop)
+}
+
+impl bloodshot.Painter for Studio {
+    fn draw(r: Studio, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("essai", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v => () }
+        let shot = (bloodshot.secs(sample.t_ns) + 0.001).to_u64()
+        let low = shot == 1 || shot >= 5
+        let pose = if low { r.low.view_of() } else { r.bind.view_of() }
+        let head = pose[HEAD]
+        let hand = pose[HAND_R]
+        let free = pose[HAND_L]
+        let solo = shot >= 2 && shot < 7
+        let cam = match shot {
+            0 => seen(v(3.9, 1.25, 1.0), v(0.0, 0.88, 0.0), 0.040, 8.0)
+            1 => seen(v(3.7, 1.1, 1.5), v(0.1, 0.62, 0.0), 0.045, 8.0)
+            2 => seen(head.point(v(-0.28, 0.04, 0.80)), head.point(v(0.0, 0.015, 0.05)), 0.070, 8.0)
+            3 => seen(head.point(v(0.28, 0.04, 0.80)), head.point(v(0.0, 0.015, 0.05)), 0.070, 8.0)
+            4 => seen(hand.point(v(0.10, 0.14, 0.45)), hand.point(v(0.0, 0.08, 0.0)), 0.060, 11.0)
+            5 => seen(hand.point(v(0.16, 0.12, -0.45)), hand.point(v(0.0, 0.08, 0.0)), 0.060, 11.0)
+            6 => seen(free.point(v(-0.22, 0.18, 0.42)), free.point(v(0.0, 0.07, 0.0)), 0.050, 11.0)
+            7 => seen(v(2.1, 3.4, 2.2), v(0.1, 0.65, 0.0), 0.045, 8.0)
+            8 => seen(v(-3.4, 1.7, 1.9), v(0.1, 0.65, 0.0), 0.045, 8.0)
+            _ => seen(v(1.75, 1.25, 1.15), v(0.15, 0.92, 0.45), 0.040, 8.0)
+        }
+        stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D { spp: 64u32, bounces: 5u32, environment: v(0.10, 0.11, 0.13), exposure: 1.0 })
+        let id = bloodshot.Transform3D {}
+        stage.scene3d.instance(r.floor, id, bloodshot.Material3D { albedo: v(0.16, 0.17, 0.18), roughness: 0.7 })
+        let close = sample.t_ns + 1000
+        let gap: f32 = if solo { 0.0 } else { 0.62 }
+        for who in 0..2 {
+            if solo && who == 1 && shot != 3 { continue }
+            if shot == 3 && who == 0 { continue }
+            let side: f32 = if who == 0 { gap } else { -gap }
+            let here: Vec<bloodshot.Transform3D> = []
+            for q in pose { here.push(bloodshot.Transform3D { origin: q.origin.add(v(0.0, 0.0, side)), ..q }) }
+            let look = if solo { cam.eye.add(head.x.mul(0.12)) } else { v(3.0, 1.2, 0.0) }
+            if who == 0 { flesh_at(mut stage.scene3d, r.one, here.view_of(), here.view_of(), sample.t_ns, close, look) } else { flesh_at(mut stage.scene3d, r.two, here.view_of(), here.view_of(), sample.t_ns, close, look) }
+            stage.scene3d.instance(r.grip, here[HAND_R], bloodshot.Material3D { albedo: v(0.50, 0.30, 0.15), roughness: 0.45 })
+            stage.scene3d.instance(r.blade, here[HAND_R], bloodshot.Material3D { albedo: v(0.35, 0.02, 0.02), roughness: 0.5 })
+        }
+        // A tall soft key, a weaker fill and a cool rim, all carried with the subject.
+        let at = if solo { cam.target } else { v(0.0, 1.0, 0.0) }
+        stage.scene3d.area_light(r.card, at.add(v(1.9, 1.5, 1.7)), at, UP, 1.0, 1.4, v(95.0, 88.0, 78.0))
+        stage.scene3d.area_light(r.card, at.add(v(2.2, 0.4, -2.2)), at, UP, 1.6, 1.6, v(26.0, 29.0, 34.0))
+        stage.scene3d.area_light(r.card, at.add(v(-1.9, 1.3, -1.0)), at, UP, 0.6, 1.6, v(60.0, 66.0, 78.0))
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Studio> needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let b = Build {}
+    let pores = pore_map(mut g)?
+    let one = flesh(mut g, b, 1u8, pores)?
+    let two = flesh(mut g, b, 2u8, pores)?
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v(-6.0, -0.1, -6.0), v(6.0, 0.0, 6.0), 1.0)
+    let grip = bloodshot.Mesh3D {}
+    grip.push_mesh(bloodshot.Mesh3D.slab_segs(v(0.028, 0.106, 0.0236), 0.006, 6), bloodshot.Transform3D.at(v(0.0, 0.058, 0.0)))
+    let blade = bloodshot.Mesh3D {}
+    blade.push_mesh(bloodshot.Mesh3D.cylinder(0.0835, 0.0132, 96, true), bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, -1.045, 0.0), origin: v(0.0, 0.205, 0.0) })
+    let studio = Studio { one: move one, two: move two, floor: g.add(floor), card: g.add(bloodshot.Mesh3D.panel()), grip: g.add(grip), blade: g.add(blade), bind: bind_pose(b), low: crouch(b) }
+    let seq = bloodshot.Seq.new()
+    for name in ["Bind", "Bas", "Visage 1", "Visage 2", "Prise", "Prise dos", "Main libre", "Dessus", "Dos", "Deux metres"] {
+        let _ = seq.beat(name)
+        seq.advance(bloodshot.sec(1.0))
+    }
+    bloodshot.Scene<Studio> {
+        title: "Essai corps", duration_ns: bloodshot.sec(10.0), rig: move studio, geometry: move g, audio: []
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_deg: bloodshot.ShutterDeg(120u16), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("essai_corps: ${e.detail}"); 1u8 } }
+    }
+}

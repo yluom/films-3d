@@ -14,10 +14,10 @@ priv const FIRST_IN: f32 = 0.30
 priv const FIRST_OUT: f32 = 2.10
 priv const EXIT_S: f32 = 0.34
 /// The winner has landed; the board comes back, then the point is counted.
-pub const BACK_IN: f32 = 8.45
-pub const COUNTED: f32 = 8.75
-priv const BACK_OUT: f32 = 10.20
-pub const LOGO_IN: f32 = 10.541 // The celebration comes first; 1.241 s is three beats of the theme.
+pub const BACK_IN: f32 = 9.65
+pub const COUNTED: f32 = 9.95
+priv const BACK_OUT: f32 = 11.40
+pub const LOGO_IN: f32 = 11.741 // The celebration comes first; 1.241 s is three beats of the theme.
 
 priv const MAGENTA: ui.Color = ui.Color.srgb(212u8, 20u8, 121u8, 1.0)
 priv const WHITE: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)

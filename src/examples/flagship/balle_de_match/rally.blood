@@ -10,15 +10,15 @@ priv const WIDE: f32 = 0.7625
 priv const FLOOR: f32 = -0.76
 priv const FENCE_X: f32 = 8.155 // The end barriers of the hall (`fences` in salle_stj/gym.blood).
 priv const SIDE_Z: f32 = -4.55 // The side barrier the winner runs to.
-priv const FILM_S: f32 = 12.24
+priv const FILM_S: f32 = 13.44
 priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
 
 // Film time to world time: slow while the racket comes, a quick pass over each contact (the blade would else seem
 // to carry the ball), slow again once there is air between them.
 @derive(Copy)
 priv struct Pace { t: f32, speed: f32 }
-priv const PACES: u64 = 38
-priv fn paces() -> [Pace; 38] {
+priv const PACES: u64 = 39
+priv fn paces() -> [Pace; 39] {
     [
         Pace { t: 0.000, speed: 0.7315 }, Pace { t: 1.200, speed: 0.7315 }, Pace { t: 1.500, speed: 1.0000 }, Pace { t: 2.500, speed: 1.0000 }
         Pace { t: 2.600, speed: 0.2500 }, Pace { t: 2.665, speed: 0.1900 }, Pace { t: 2.720, speed: 0.1900 }, Pace { t: 2.880, speed: 0.6200 }
@@ -28,8 +28,7 @@ priv fn paces() -> [Pace; 38] {
         Pace { t: 6.640, speed: 0.4646 }, Pace { t: 6.700, speed: 0.0700 }, Pace { t: 6.777, speed: 0.0700 }, Pace { t: 6.805, speed: 0.2700 }
         Pace { t: 6.875, speed: 0.2700 }, Pace { t: 6.900, speed: 0.0700 }, Pace { t: 6.970, speed: 0.0700 }, Pace { t: 7.020, speed: 0.6620 }
         Pace { t: 7.620, speed: 0.6620 }, Pace { t: 7.690, speed: 0.0700 }, Pace { t: 7.777, speed: 0.0700 }, Pace { t: 7.805, speed: 0.2700 }
-        Pace { t: 7.875, speed: 0.2700 }, Pace { t: 7.900, speed: 0.0600 }, Pace { t: 7.985, speed: 0.0600 }, Pace { t: 8.000, speed: 0.4456 }
-        Pace { t: 8.300, speed: 0.4456 }, Pace { t: 8.500, speed: 1.0000 }
+        Pace { t: 7.875, speed: 0.2700 }, Pace { t: 7.900, speed: 0.0600 }, Pace { t: 7.950, speed: 0.0450 }, Pace { t: 9.150, speed: 0.0450 }, Pace { t: 9.200, speed: 0.3044 }, Pace { t: 9.500, speed: 0.3044 }, Pace { t: 9.700, speed: 1.0000 }
     ]
 }
 priv fn world(t: f32) -> f32 {

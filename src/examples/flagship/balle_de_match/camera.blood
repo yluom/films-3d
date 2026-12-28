@@ -7,7 +7,7 @@ priv const FLIGHT_S: f32 = 7.2
 priv const CHASE_AT: f32 = 3.0
 
 priv struct Flightpath {
-    eye: Vec<bloodshot.V3>, aim: Vec<bloodshot.V3>, focal: Vec<f32>, stop: Vec<f32>, focus: Vec<f32>, roll: Vec<f32>
+    eye: Vec<bloodshot.V3>, aim: Vec<bloodshot.V3>, focal: Vec<f32>, stop: Vec<f32>, focus: Vec<f32>, roll: Vec<f32>, ball: Vec<bloodshot.V3>
 }
 
 /// Place of the drone beside the ball, and where it looks from the ball: x along the table, y up, z towards the
@@ -59,7 +59,7 @@ priv fn drone(rally: Rally) -> Flightpath {
     let sx = soften(bx.view_of(), 0.075)
     let sy = soften(by.view_of(), 0.110)
     let sz = soften(bz.view_of(), 0.090)
-    let out = Flightpath { eye: [], aim: [], focal: [], stop: [], focus: [], roll: [] }
+    let out = Flightpath { eye: [], aim: [], focal: [], stop: [], focus: [], roll: [], ball: [] }
     for i in 0..n {
         let t = i.to_f32() / HZ
         // The chase runs out over the end of the table and waits there, low, for the visitor's topspin.
@@ -75,6 +75,7 @@ priv fn drone(rally: Rally) -> Flightpath {
         out.stop.push(5.0)
         out.focus.push(std.f32.max(eye.distance(ball), 0.12))
     }
+    for i in 0..((CUT_WIDE + 0.1) * HZ).to_u64() { out.ball.push(ball_at(rally, world(i.to_f32() / HZ))) }
     // Banks into its turns like a racing quad.
     let bank: Vec<f32> = []
     let h: u64 = 40
@@ -100,11 +101,13 @@ priv const CUT_COUNTER: f32 = 6.325
 /// Their loop has gone: a turning view from the roof.
 priv const CUT_ROOF: f32 = 6.98
 priv const CUT_WINNER: f32 = 7.50
+/// The ball alone, close, almost stopped, with its light.
+priv const CUT_COMET: f32 = 7.95
 /// The ball that nobody will reach: low behind the visitor, it comes past him and past the camera.
-priv const CUT_WIDE: f32 = 7.99
-priv const CUT_JOY: f32 = 9.0
+priv const CUT_WIDE: f32 = 9.19
+priv const CUT_JOY: f32 = 10.20
 /// High and wide, the court under the logo.
-priv const CUT_LOGO: f32 = 10.54
+priv const CUT_LOGO: f32 = 11.74
 
 priv fn lens(eye: bloodshot.V3, aim: bloodshot.V3, sharp: bloodshot.V3, mm: f32, stop: f32, roll: f32) -> bloodshot.Camera3D {
     let c = bloodshot.Camera3D.photograph(eye, aim, sharp.sub(eye).dot(aim.sub(eye).unit()), 0.024, 0.001 * mm, stop)
@@ -135,32 +138,43 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
     if shot >= CUT_ROOF && shot < CUT_WINNER {
         let u = (t - CUT_ROOF) / (CUT_WINNER - CUT_ROOF)
         let a = 0.55 + 0.65 * u
-        let eye = v(0.25 + 1.5 * std.f32.cos(a), 4.1 - 0.35 * u, 1.5 * std.f32.sin(a))
-        return lens(eye, v(0.12, 0.0, 0.0), v(0.0, 0.0, 0.0), 19.0, 5.6, 10.0 - 14.0 * u)
+        let eye = v(0.50 + 1.5 * std.f32.cos(a), 4.1 - 0.35 * u, 1.5 * std.f32.sin(a))
+        return lens(eye, v(0.40, 0.0, 0.0), v(0.0, 0.0, 0.0), 18.0, 5.6, 10.0 - 14.0 * u)
     }
-    if shot >= CUT_WINNER && shot < CUT_WIDE {
-        let u = (t - CUT_WINNER) / (CUT_WIDE - CUT_WINNER)
+    if shot >= CUT_WINNER && shot < CUT_COMET {
+        let u = (t - CUT_WINNER) / (CUT_COMET - CUT_WINNER)
         let eye = v(-1.93, 0.12, 0.92).lerp(v(-2.03, 0.11, 0.80), u)
         let aim = v(-2.42, 0.34, -0.50).lerp(v(-2.36, 0.38, -0.50), ease((u - 0.35) / 0.65))
         return lens(eye.add(hand), aim, v(-2.50, 0.29, -0.30), 25.0, 5.0, 5.0 - 5.0 * u)
     }
+    if shot >= CUT_COMET && shot < CUT_WIDE {
+        let u = (t - CUT_COMET) / (CUT_WIDE - CUT_COMET)
+        let k = 0.5 * u + 0.5 * ease(u)
+        let i = (t * HZ).to_u64()
+        let ball = v(p.ball[i].x, p.ball[i].y, p.ball[i].z)
+        // It stays beside the ball, where a topspin reads best, and drifts a little to the front.
+        let a = 1.36 - 0.46 * k
+        let far = 0.46 - 0.14 * k
+        let eye = ball.add(v(far * std.f32.cos(a), 0.05 - 0.02 * k, far * std.f32.sin(a)))
+        return lens(eye, ball.add(v(-0.050 + 0.02 * k, 0.006, 0.0)), ball, 44.0, 6.3, -7.0 + 11.0 * k)
+    }
     if shot >= CUT_WIDE && shot < CUT_JOY {
         let u = (t - CUT_WIDE) / (CUT_JOY - CUT_WIDE)
-        let eye = v(4.03, -0.05, -1.51).lerp(v(3.93, -0.05, -1.50), u)
-        let aim = v(1.2, 0.06, -0.30)
+        let eye = v(4.03, 0.20, -1.51).lerp(v(3.93, 0.17, -1.50), u)
+        let aim = v(1.2, 0.10, -0.30)
         return lens(eye.add(hand), aim, v(2.4, 0.2, -0.3), 24.0, 5.6, -2.0)
     }
     if shot >= CUT_JOY && shot < CUT_LOGO {
         let u = (t - CUT_JOY) / (CUT_LOGO - CUT_JOY)
         // Beside the glowing racket on the wall; it tilts up and opens with the arms.
-        let up = ease((t - 9.93) / 0.24)
+        let up = ease((t - 10.35) / 1.25)
         let eye = v(-0.36, 0.42, 0.20).lerp(v(-0.56, 0.38, 0.05), 0.7 * u + 0.3 * ease(u))
         let aim = v(-2.12, 0.27, -0.76).lerp(v(-2.10, 0.42, -0.76), up)
         return lens(eye.add(hand.mul(1.6)), aim, v(-2.05, 0.6, -0.78), 28.0 - 6.0 * up, 3.5, 2.0 * u)
     }
     if shot >= CUT_LOGO {
         let u = (t - CUT_LOGO) / (FILM_S - CUT_LOGO)
-        return lens(v(0.17, 2.0 + 0.2 * u, 4.8 - 0.1 * u), v(0.17, 1.52 + 0.06 * u, 0.0), v(0.0, 0.0, -0.3), 20.0, 8.0, 0.0)
+        return lens(v(0.0, 2.0 + 0.2 * u, 4.8 - 0.1 * u), v(0.0, 1.52 + 0.06 * u, 0.0), v(0.0, 0.0, -0.3), 20.0, 8.0, 0.0)
     }
     camera(p, t)
 }

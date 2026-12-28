@@ -1,0 +1,133 @@
+/// Ball physics and the timeline of the match point: serve, short game, opening loop, counter-loops, winner.
+namespace bloodshot.essai_corps
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv const R: f32 = 0.020
+priv const DRAWN: f32 = 0.027 // The picture gets a slightly bigger ball than the physics.
+priv const LONG: f32 = 1.37
+priv const WIDE: f32 = 0.7625
+priv const FLOOR: f32 = -0.76
+priv const FILM_S: f32 = 11.0
+priv const CREAM: ui.Color = ui.Color.srgb(255u8, 246u8, 228u8, 1.0)
+priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
+
+// Ball flight: drag, Magnus lift, and a bounce that trades spin for speed.
+@derive(Copy)
+priv struct Flight { p: bloodshot.V3, u: bloodshot.V3, s: bloodshot.V3 }
+priv const DT: f32 = 0.001
+
+priv fn fly(b: Flight) -> Flight {
+    let a = v(0.0, -9.81, 0.0).add(b.u.mul(-0.126 * b.u.length())).add(b.s.cross(b.u).mul(0.0022))
+    let u = b.u.add(a.mul(DT))
+    Flight { p: b.p.add(b.u.add(u).mul(0.5 * DT)), u, s: b.s }
+}
+
+priv fn bounce(b: Flight, floor: f32) -> Flight {
+    let down = -b.u.y
+    let slip = v(b.u.x, 0.0, b.u.z).add(b.s.cross(v(0.0, -R, 0.0)))
+    let j = v(-0.4 * slip.x, 0.0, -0.4 * slip.z)
+    let most = 0.25 * 1.88 * down
+    let l = j.length()
+    if l > most { j = j.mul(most / l) }
+    Flight { p: v(b.p.x, floor + R, b.p.z), u: v(b.u.x + j.x, 0.88 * down, b.u.z + j.z), s: b.s.add(v(0.0, -1.0, 0.0).cross(j).mul(1.5 / R)) }
+}
+
+@derive(Copy)
+priv enum Stroke { Serve, PushFore, PushBack, Loop, Block, Counter }
+
+/// One shot: where it lands, how long that takes, spin in turns per second, time until the next contact.
+@derive(Copy)
+priv struct Leg { stroke: Stroke, x: f32, z: f32, land_s: f32, spin: bloodshot.V3, next_s: f32 }
+
+priv fn point() -> Vec<Leg> {
+    [
+        Leg { stroke: .Serve, x: -1.05, z: -0.50, land_s: 0.110, spin: v(-10.0, -25.0, 30.0), next_s: 0.72 }
+        Leg { stroke: .PushFore, x: -0.40, z: -0.42, land_s: 0.39, spin: v(0.0, 0.0, -22.0), next_s: 0.55 }
+        Leg { stroke: .PushBack, x: 0.42, z: -0.20, land_s: 0.36, spin: v(0.0, 0.0, 22.0), next_s: 0.53 }
+        Leg { stroke: .PushFore, x: -1.12, z: -0.50, land_s: 0.37, spin: v(0.0, 0.0, -45.0), next_s: 0.60 }
+        Leg { stroke: .Loop, x: 1.02, z: 0.46, land_s: 0.33, spin: v(0.0, -15.0, -95.0), next_s: 0.40 }
+        Leg { stroke: .Block, x: -0.92, z: 0.50, land_s: 0.31, spin: v(0.0, 0.0, 12.0), next_s: 0.45 }
+        Leg { stroke: .Loop, x: 1.10, z: -0.48, land_s: 0.33, spin: v(0.0, 15.0, -105.0), next_s: 0.46 }
+        Leg { stroke: .Counter, x: -1.05, z: 0.0, land_s: 0.36, spin: v(0.0, 10.0, 100.0), next_s: 0.48 }
+        Leg { stroke: .Counter, x: 1.12, z: 0.60, land_s: 0.21, spin: v(0.0, 0.0, -90.0), next_s: 1.3 }
+    ]
+}
+
+priv const SERVE_W: f32 = 1.35
+priv const TOSS_W: f32 = 0.42
+priv const TOSS: bloodshot.V3 = bloodshot.V3 { x: -1.50, y: 0.22, z: -0.62 }
+priv const SERVE_P: bloodshot.V3 = bloodshot.V3 { x: -1.55, y: 0.30, z: -0.56 }
+
+@derive(Copy)
+priv struct Event { w: f32, p: bloodshot.V3, by: u8, stroke: Stroke, speed: f32 } // by: 0 table, 1 left, 2 right
+
+priv struct Rally { path: Vec<bloodshot.V3>, turn: Vec<bloodshot.V3>, events: Vec<Event> }
+
+/// Aim each shot by shooting: fly it, look at the miss, correct the launch.
+priv fn aim(p: bloodshot.V3, s: bloodshot.V3, leg: Leg) -> bloodshot.V3 {
+    let goal = v(leg.x, R, leg.z)
+    let n = (leg.land_s / DT + 0.5).to_u64()
+    let u = goal.sub(p).mul(1.0 / leg.land_s)
+    for _k in 0..24 {
+        let b = Flight { p, u, s }
+        for _i in 0..n { b = fly(b) }
+        u = u.add(goal.sub(b.p).mul(0.8 / leg.land_s))
+    }
+    u
+}
+
+priv fn play() -> Rally {
+    let path: Vec<bloodshot.V3> = []
+    let turn: Vec<bloodshot.V3> = []
+    let events: Vec<Event> = []
+    let b = Flight { p: SERVE_P, u: v(0.0, 0.0, 0.0), s: v(0.0, 0.0, 0.0) }
+    let w = SERVE_W
+    let who: u8 = 1u8
+    for leg in point() {
+        let s = leg.spin.mul(std.f32.TAU)
+        let u = aim(b.p, s, leg)
+        events.push(Event { w, p: b.p, by: who, stroke: leg.stroke, speed: u.length() })
+        b = Flight { p: b.p, u, s }
+        for i in 0..(leg.next_s / DT + 0.5).to_u64() {
+            path.push(b.p)
+            turn.push(b.s)
+            b = fly(b)
+            let over = std.f32.abs(b.p.x) < 1.39 && std.f32.abs(b.p.z) < 0.785
+            if b.u.y < 0.0 && ((over && b.p.y < R && b.p.y > -0.05) || b.p.y < FLOOR + R) {
+                if over { events.push(Event { w: w + DT * (i + 1).to_f32(), p: b.p, by: 0u8, stroke: leg.stroke, speed: b.u.length() }) }
+                b = bounce(b, if over { 0.0 } else { FLOOR })
+            }
+        }
+        w += leg.next_s
+        who = 3u8 - who
+    }
+    Rally { path: move path, turn: move turn, events: move events }
+}
+
+priv fn ball_at(r: Rally, w: f32) -> bloodshot.V3 {
+    if w < SERVE_W {
+        let span = SERVE_W - TOSS_W
+        let u = std.f32.max(w - TOSS_W, 0.0) / span
+        if u <= 0.0 { return palm(w).add(v(0.0, 0.035, 0.0)) }
+        return TOSS.lerp(SERVE_P, u).add(v(0.0, 0.5 * 9.81 * span * span * u * (1.0 - u), 0.0))
+    }
+    let q = (w - SERVE_W) / DT
+    let i = q.to_u64()
+    if i + 1 >= r.path.len() { return r.path[r.path.len() - 1] }
+    r.path[i].lerp(r.path[i + 1], q - i.to_f32())
+}
+/// The open palm that holds and throws the serve.
+priv fn palm(w: f32) -> bloodshot.V3 {
+    let rest = v(TOSS.x, TOSS.y - 0.035, TOSS.z)
+    if w < TOSS_W {
+        let u = ui.clamp01((w - 0.10) / (TOSS_W - 0.10))
+        // Dip, then push up so the hand leaves at the speed of the ball.
+        return rest.add(v(0.0, -0.16 * std.f32.sin(std.f32.PI * u) * (1.0 - 0.3 * u) , 0.0))
+    }
+    let u = 1.0 - std.f32.exp(-(w - TOSS_W) / 0.07)
+    // Out to the side as it rises, clear of the face.
+    let side = 1.0 - std.f32.exp(-(w - TOSS_W) / 0.16)
+    rest.add(v(0.12 * side, 0.29 * u, -0.24 * side))
+}
+

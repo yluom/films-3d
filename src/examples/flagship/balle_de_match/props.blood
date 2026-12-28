@@ -732,8 +732,12 @@ pub fn ball(p: Props, k: Spin, mut s: bloodshot.Scene3D, w0: f32, w1: f32, open:
     let fast = turned > 0.40
     let a = ball_pose(k, w0, open)
     let b = if fast { bloodshot.Transform3D { origin: close, ..a } } else { ball_pose(k, w1, close) }
+    ball_as(p, mut s, a, b, fast)
+}
+/// The ball between two poses; `plain` leaves the print out.
+pub fn ball_as(p: Props, mut s: bloodshot.Scene3D, a: bloodshot.Transform3D, b: bloodshot.Transform3D, plain: bool) {
     s.moving_instance_trs(p.ball, a, b, bloodshot.Material3D {
-        albedo: bloodshot.v3(0.80, 0.80, 0.80), albedo_map: if fast { p.ball_plain } else { p.ball_map }
+        albedo: bloodshot.v3(0.80, 0.80, 0.80), albedo_map: if plain { p.ball_plain } else { p.ball_map }
         roughness: 1.0, roughness_map: p.ball_rough, clearcoat: 0.20, coat_roughness: 0.16, normal_map: p.ball_relief, specular_aa: 1.0, base_ior: 1.5
         subsurface: 0.6, subsurface_radius: bloodshot.v3(0.0022, 0.0019, 0.0015)
     })

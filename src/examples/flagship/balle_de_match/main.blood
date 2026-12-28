@@ -2,15 +2,15 @@
 /// hall into a WTT night, and one drone flight follows the match point.
 namespace bloodshot.balle_de_match
 
-priv const MATCH_AT: f32 = 12.6 // The prologue ends here.
-priv const TOTAL_S: f32 = 24.84
+priv const MATCH_AT: f32 = 14.9 // The prologue ends here.
+priv const TOTAL_S: f32 = 28.34
 priv const PANELS_HUNG: f32 = 4.1
 priv const SOUND: str = "target/balle_de_match.wav"
 
 priv struct Court {
     hall: bloodshot.salle_stj.Hall, leds: bloodshot.salle_stj.Leds, works: bloodshot.salle_stj.Chantier
     props: bloodshot.balle_de_match.props.Props, spin: bloodshot.balle_de_match.props.Spin, titles: bloodshot.balle_de_match.titles.Titles
-    rally: Rally, path: Flightpath, one: Actor, two: Actor, wait1: Player, wait2: Player, card: bloodshot.MeshId
+    rally: Rally, path: Flightpath, one: Actor, two: Actor, wait1: Player, wait2: Player, card: bloodshot.MeshId, bead: bloodshot.MeshId
 }
 /// The rig breathes with the opening loop and the winner: a quick rise at `at_s`, then a long fall.
 priv fn swell(t: f32, at_s: f32) -> f32 {
@@ -21,7 +21,7 @@ priv fn swell(t: f32, at_s: f32) -> f32 {
 priv fn beam_softness(t: f32) -> f32 {
     if t >= CUT_ROOF && t < CUT_WINNER { return 1.0 }
     if t >= bloodshot.salle_stj.JOY_IN && t < bloodshot.salle_stj.JOY_OUT { return 2.0 }
-    let near = if t < CUT_DIVE { 1.0 } else if t < 5.2 { ease((t - 4.2) / 0.9) } else if t < CUT_WIDE || (t >= CUT_JOY && t < CUT_LOGO) { 1.0 } else { 0.0 }
+    let near = if t < CUT_DIVE || (t >= CUT_COMET && t < CUT_WIDE) { 1.0 } else if t < 5.2 { ease((t - 4.2) / 0.9) } else if t < CUT_WIDE || (t >= CUT_JOY && t < CUT_LOGO) { 1.0 } else { 0.0 }
     1.0 + 1.5 * near
 }
 /// Lift of the court lights in the two views from high above, where table and players are small.
@@ -51,7 +51,8 @@ priv fn appear(a: Actor, r: Court, mut s: bloodshot.Scene3D, joy: bool, near: bo
 priv fn wait_on(a: Actor, p: Player, who: u8, r: Court, mut s: bloodshot.Scene3D, u0: f32, u1: f32, t0: u64, t1: u64) {
     let open = bones_at(p, u0)
     let close = bones_at(p, u1)
-    flesh_at(mut s, a.flesh, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), if who == 1u8 { waiting_lids(u0) } else { 0.0 }, if who == 1u8 { waiting_lids(u1) } else { 0.0 })
+    let hero = who == 1u8
+    flesh_in(mut s, a.flesh, open.view_of(), close.view_of(), t0, t1, waiting_eyes(who, u0), if hero { waiting_lids(u0) } else { 0.0 }, if hero { waiting_lids(u1) } else { 0.0 }, 0.0, if hero { waiting_mouth(u0) } else { 0.0 }, if hero { waiting_mouth(u1) } else { 0.0 })
     dress(a.kit, moment(p, u0, u1, t0, t1), mut s)
     bloodshot.balle_de_match.props.racket(r.props, mut s, racket_at(p, u0), racket_at(p, u1), a.front_red)
 }
@@ -112,7 +113,20 @@ impl bloodshot.Painter for Court {
                     if e == 0 && wall_behind(t) > 0.0 { bloodshot.salle_stj.shirt_light(r.leds, mut stage.scene3d, b[HEAD].origin, wall_behind(t)) }
                 }
             }
-            bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, w0, w1, ball_at(r.rally, w0), ball_at(r.rally, w1))
+            if t < SERVE_OUT { bloodshot.salle_stj.eye_light(r.leds, mut stage.scene3d, bones_at(r.one.play, w0)[HEAD].origin) }
+            let slow = t >= CUT_COMET && t < CUT_WIDE
+            if slow {
+                bloodshot.balle_de_match.props.ball_as(r.props, mut stage.scene3d, rolling(ball_at(r.rally, w0), w0 - WIN_W), rolling(ball_at(r.rally, w1), w1 - WIN_W), false)
+            } else {
+                bloodshot.balle_de_match.props.ball(r.props, r.spin, mut stage.scene3d, w0, w1, ball_at(r.rally, w0), ball_at(r.rally, w1))
+            }
+            if t >= CUT_SPIN && t < CUT_COUNTER { comet(r.rally, r.bead, mut stage.scene3d, w0, w1, LOOP_W, 0.55 * (1.0 - ease((t - 5.95) / 0.3))) }
+            if t >= CUT_SPIN && w0 > WIN_W && t < CUT_WIDE { boost(r.rally, r.bead, mut stage.scene3d, w0) }
+            if t >= CUT_WIDE && t < CUT_JOY { relaunch(r.rally, r.bead, mut stage.scene3d, w0) }
+            if slow {
+                comet(r.rally, r.bead, mut stage.scene3d, w0, w1, WIN_W, 1.0)
+                comet_light(r.card, mut stage.scene3d, ball_at(r.rally, w0))
+            }
             bloodshot.balle_de_match.titles.draw_titles(r.titles, mut v0, mut stage, t)
         }
     }
@@ -136,9 +150,9 @@ priv fn film() -> bloodshot.Scene<Court> needs { std.sys.Fs, std.sys.Stdio, std.
         hall: bloodshot.salle_stj.hall(mut g)?, leds: bloodshot.salle_stj.leds(mut g), works: bloodshot.salle_stj.chantier(mut g)?
         props: bloodshot.balle_de_match.props.make_props(mut g)?, spin: bloodshot.balle_de_match.props.make_spin(rally.turn.view_of(), SERVE_W, DT, 0.26)
         titles: bloodshot.balle_de_match.titles.make_titles()
-        path: move path, rally: move rally, one: move one, two: move two, wait1: move wait1, wait2: move wait2, card: g.add(bloodshot.Mesh3D.panel())
+        path: move path, rally: move rally, one: move one, two: move two, wait1: move wait1, wait2: move wait2, card: g.add(bloodshot.Mesh3D.panel()), bead: g.add(bloodshot.Mesh3D.icosphere(0.001, 2u32))
     }
-    let cuts: Vec<u64> = [at(bloodshot.salle_stj.CUT_HPS), at(bloodshot.salle_stj.CUT_HERO), at(bloodshot.salle_stj.CUT_BACK), at(bloodshot.salle_stj.CUT_SHOW), at(MATCH_AT), at(MATCH_AT + CUT_SERVE), at(MATCH_AT + SERVE_OUT), at(MATCH_AT + CUT_DIVE), at(MATCH_AT + CUT_SPIN), at(MATCH_AT + CUT_COUNTER), at(MATCH_AT + CUT_ROOF), at(MATCH_AT + CUT_WINNER), at(MATCH_AT + CUT_WIDE), at(MATCH_AT + CUT_JOY), at(MATCH_AT + CUT_LOGO)]
+    let cuts: Vec<u64> = [at(bloodshot.salle_stj.CUT_HPS), at(bloodshot.salle_stj.CUT_HERO), at(bloodshot.salle_stj.CUT_BACK), at(bloodshot.salle_stj.CUT_TABLE), at(bloodshot.salle_stj.CUT_SHOW), at(MATCH_AT), at(MATCH_AT + CUT_SERVE), at(MATCH_AT + SERVE_OUT), at(MATCH_AT + CUT_DIVE), at(MATCH_AT + CUT_SPIN), at(MATCH_AT + CUT_COUNTER), at(MATCH_AT + CUT_ROOF), at(MATCH_AT + CUT_WINNER), at(MATCH_AT + CUT_COMET), at(MATCH_AT + CUT_WIDE), at(MATCH_AT + CUT_JOY), at(MATCH_AT + CUT_LOGO)]
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Gymnase ferme")
     seq.seek(cuts[0])

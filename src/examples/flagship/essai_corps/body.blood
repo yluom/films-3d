@@ -1,0 +1,518 @@
+/// The players' bodies: the CC0 MakeHuman base, morphed, fitted to `bind_pose`, subdivided and skinned.
+/// MakeHuman space is decimetres, y up, facing +Z, the person's right on -X. Bind space is described in rig.blood.
+namespace bloodshot.essai_corps
+
+priv const HUMAN: str = "assets/makehuman"
+/// Vertices of the visible skin; helpers and joint cubes follow it in base.obj.
+priv const SKIN_VERTS: u64 = 13380
+/// Decimetres to metres, set so that the ankle-to-neck height matches the rig.
+priv const TO_M: f32 = 0.0972
+/// Half-twist helpers that follow the 21 rig bones: right then left forearm.
+priv const TWIST_R: u64 = 21
+priv const POSED: u64 = 23
+/// Bake-time groups: the posed bones, then five fingers of three bones for each hand.
+priv const GROUPS: u64 = 53
+
+/// One player's flesh. Build it once with `flesh`, then call `flesh_at` once per frame.
+priv struct Flesh {
+    dyn: bloodshot.DynamicMesh3D, rest: bloodshot.Mesh3D, skin: Skin, bind: Vec<bloodshot.Transform3D>
+    face: Face, hair: Hair, tone: bloodshot.V3, albedo: bloodshot.Map3D, pores: bloodshot.Map3D, dark: bool
+}
+
+// ---- Reading ----
+
+priv struct Obj { v: Vec<bloodshot.V3>, vt: Vec<bloodshot.UV3D>, quad: Vec<[u32; 4]>, quv: Vec<[u32; 4]> }
+priv fn digit(c: u8) -> bool { (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 46u8 }
+/// The next number at or after `at`, and the position that follows it.
+priv fn number(b: [u8], from: u64) -> (f32, u64) {
+    let at = from
+    while at < b.len && !digit(b[at]) { at += 1 }
+    let sign: f32 = 1.0
+    if at < b.len && b[at] == 45u8 { sign = -1.0; at += 1 }
+    let whole: f64 = 0.0
+    let part: f64 = 1.0
+    let dot = false
+    while at < b.len {
+        let c = b[at]
+        if c == 46u8 { dot = true } else if c >= 48u8 && c <= 57u8 {
+            whole = whole * 10.0 + (c - 48u8).to_f64()
+            if dot { part = part * 10.0 }
+        } else { break }
+        at += 1
+    }
+    let x = whole / part
+    if at < b.len && b[at] == 101u8 {
+        at += 1
+        let down = at < b.len && b[at] == 45u8
+        if !digit(b[at]) || down { at += 1 }
+        let e: u32 = 0u32
+        while at < b.len && b[at] >= 48u8 && b[at] <= 57u8 { e = e * 10u32 + (b[at] - 48u8).to_u32(); at += 1 }
+        for _ in 0u32..e { x = if down { x / 10.0 } else { x * 10.0 } }
+    }
+    (sign * x.to_f32(), at)
+}
+priv fn triple(b: [u8], from: u64) -> (bloodshot.V3, u64) {
+    let (x, i) = number(b, from)
+    let (y, j) = number(b, i)
+    let (z, k) = number(b, j)
+    (v(x, y, z), k)
+}
+priv fn next_line(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len && b[at] != 10u8 { at += 1 }
+    at + 1
+}
+priv fn slurp(path: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    try { std.sys.Fs.read(path)? } catch { _ => fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot read $path") }
+}
+/// A quad mesh with separate position and texture indices.
+priv fn obj(path: str) -> Obj needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = slurp(path)?
+    let b = raw.view_of()
+    let o = Obj { v: [], vt: [], quad: [], quv: [] }
+    let at: u64 = 0
+    while at + 2 < b.len {
+        let c = b[at]
+        let d = b[at + 1]
+        if c == 118u8 && d == 32u8 {
+            let (p, _) = triple(b, at + 1)
+            o.v.push(p)
+        } else if c == 118u8 && d == 116u8 {
+            let (u, i) = number(b, at + 2)
+            let (w, _) = number(b, i)
+            o.vt.push(bloodshot.UV3D { u, v: w })
+        } else if c == 102u8 && d == 32u8 {
+            let q: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+            let t: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+            let i = at + 1
+            for k in 0..4 {
+                let (a, j) = number(b, i)
+                let (w, l) = number(b, j)
+                q[k] = (a - 1.0).to_u32()
+                t[k] = (w - 1.0).to_u32()
+                i = l
+            }
+            o.quad.push(q)
+            o.quv.push(t)
+        }
+        at = next_line(b, at)
+    }
+    o
+}
+/// Add `k` times a morph target.
+priv fn morph(mut p: Vec<bloodshot.V3>, name: str, k: f32) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = slurp("$HUMAN/targets/$name.target")?
+    let b = raw.view_of()
+    let at: u64 = 0
+    while at < b.len {
+        if digit(b[at]) {
+            let (i, j) = number(b, at)
+            let (d, _) = triple(b, j)
+            let n = i.to_u64()
+            if n < p.len() { p[n] = p[n].add(d.mul(k)) }
+        }
+        at = next_line(b, at)
+    }
+}
+/// The bake group of a MakeHuman bone. Face bones all follow the head.
+priv fn group_of(n: str) -> u64 {
+    let left: u64 = if n.ends_with(".L") { 1 } else { 0 }
+    let arm = left * 4
+    if n.starts_with("finger") {
+        for f in 0..5 {
+            for k in 0..3 { if n.starts_with("finger${f + 1}-${k + 1}") { return POSED + left * 15 + f * 3 + k } }
+        }
+    }
+    if n == "root" || n == "spine05" || n.starts_with("pelvis") { return PELVIS }
+    if n == "spine04" || n == "spine03" { return SPINE }
+    if n.starts_with("spine") || n.starts_with("breast") { return CHEST }
+    if n.starts_with("neck") { return NECK }
+    if n.starts_with("clavicle") || n.starts_with("shoulder") { return CLAV_R + arm }
+    if n.starts_with("upperarm") { return ARM_R + arm }
+    if n.starts_with("lowerarm01") { return FORE_R + arm }
+    if n.starts_with("lowerarm02") { return TWIST_R + left }
+    if n.starts_with("wrist") || n.starts_with("metacarpal") { return HAND_R + arm }
+    if n.starts_with("upperleg") { return THIGH_R + arm }
+    if n.starts_with("lowerleg") { return SHIN_R + arm }
+    if n.starts_with("foot") { return FOOT_R + arm }
+    if n.starts_with("toe") { return TOE_R + arm }
+    HEAD
+}
+/// Dense weights, `GROUPS` per skin vertex.
+priv fn read_weights() -> Vec<f32> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let raw = slurp("$HUMAN/default_weights.mhw")?
+    let b = raw.view_of()
+    let out = Vec.filled<f32>(SKIN_VERTS * GROUPS, 0.0)
+    let at: u64 = 0
+    // The table of bones starts at the first list.
+    while b[at] != 91u8 { at += 1 }
+    while b[at] != 123u8 { at -= 1 }
+    let group: u64 = 0
+    let deep: u64 = 0
+    while at < b.len {
+        let c = b[at]
+        if c == 34u8 {
+            let end = at + 1
+            while b[end] != 34u8 { end += 1 }
+            let name: Vec<u8> = []
+            for i in (at + 1)..end { name.push(b[i]) }
+            group = group_of(std.text.from_utf8_lossy(name.view_of()))
+            at = end
+        } else if c == 91u8 {
+            deep += 1
+            if deep == 2 {
+                let (i, j) = number(b, at)
+                let (w, k) = number(b, j)
+                let n = i.to_u64()
+                if n < SKIN_VERTS { out[n * GROUPS + group] += w }
+                at = k - 1
+            }
+        } else if c == 93u8 { deep -= 1 }
+        at += 1
+    }
+    for i in 0..SKIN_VERTS {
+        let sum: f32 = 0.0
+        for g in 0..GROUPS { sum += out[i * GROUPS + g] }
+        if sum > 0.0 { for g in 0..GROUPS { out[i * GROUPS + g] = out[i * GROUPS + g] / sum } } else { out[i * GROUPS + PELVIS] = 1.0 }
+    }
+    out
+}
+
+// ---- Fitting ----
+
+/// Centre of the joint cube whose first vertex is `at`.
+priv fn cube(p: [bloodshot.V3], at: u64) -> bloodshot.V3 {
+    let s = v(0.0, 0.0, 0.0)
+    for i in 0..8 { s = s.add(p[at + i]) }
+    s.mul(0.125)
+}
+/// From frame `a` (decimetres) to frame `b` (metres), stretched by `long` along the bone.
+@derive(Copy)
+priv struct Move { a: bloodshot.Transform3D, b: bloodshot.Transform3D, long: f32 }
+priv fn local(m: bloodshot.Transform3D, p: bloodshot.V3) -> bloodshot.V3 {
+    let d = p.sub(m.origin)
+    v(d.dot(m.x), d.dot(m.y), d.dot(m.z))
+}
+priv fn moved(m: Move, p: bloodshot.V3) -> bloodshot.V3 {
+    let q = local(m.a, p)
+    m.b.point(v(q.x * TO_M, q.y * TO_M * m.long, q.z * TO_M))
+}
+priv fn fit(a: bloodshot.V3, b: bloodshot.V3, hint: bloodshot.V3, to: bloodshot.Transform3D, len: f32) -> Move {
+    Move { a: bone(a, b, hint), b: to, long: if len > 0.0 { len / (b.sub(a).length() * TO_M) } else { 1.0 } }
+}
+/// First vertices of the joint cubes of the right finger bones; the left ones sit 440 lower.
+priv const KNUCKLES: [u64; 20] = [
+    14446, 14438, 14430, 14422, 14414, 14358, 14350, 14294, 14406, 14366, 14342, 14302
+    14398, 14374, 14334, 14310, 14390, 14382, 14326, 14318
+]
+/// Directions of the finger bones in the hand frame, millimetres; x points to the thumb.
+/// The racket hand: thumb on the forehand face, index along the edge of the backhand face, the rest around the handle.
+priv const GRIP_DIR: [[f32; 3]; 15] = [
+    [6.0, 40.0, 14.0], [-9.0, 34.0, 15.0], [-13.0, 24.0, -3.0]
+    [-16.0, 40.0, 8.0], [-18.0, 18.0, 5.0], [-18.0, 12.0, 2.0]
+    [-9.0, 12.0, 42.0], [22.0, 5.0, 9.0], [18.0, 2.0, -6.0]
+    [-1.0, 8.0, 41.0], [23.0, 5.0, 6.0], [18.0, 2.0, -5.0]
+    [4.0, 8.0, 34.0], [18.0, 5.0, 6.0], [15.0, 2.0, -5.0]
+]
+/// The free hand: relaxed, half open.
+priv const LOOSE_DIR: [[f32; 3]; 15] = [
+    [25.0, 30.0, 16.0], [15.0, 34.0, 15.0], [8.0, 36.0, 14.0]
+    [4.0, 42.0, 14.0], [2.0, 17.0, 17.0], [0.0, 10.0, 20.0]
+    [0.0, 41.0, 20.0], [-1.0, 14.0, 24.0], [-1.0, 5.0, 21.0]
+    [-4.0, 38.0, 22.0], [-3.0, 9.0, 24.0], [-1.0, 1.0, 21.0]
+    [-7.0, 32.0, 19.0], [-4.0, 9.0, 18.0], [-1.0, 1.0, 17.0]
+]
+priv fn across(f: f32, d: [f32; 3]) -> bloodshot.V3 { v(f * d[0], d[1], d[2]) }
+
+/// Where every bake group goes.
+priv fn moves(p: [bloodshot.V3], bind: [bloodshot.Transform3D], build: Build) -> Vec<Move> {
+    let front = v(0.0, 0.0, 1.0)
+    let up = v(0.0, 1.0, 0.0)
+    let len = lengths(build)
+    let out = Vec.filled<Move>(GROUPS, Move { a: bloodshot.Transform3D {}, b: bloodshot.Transform3D {}, long: 1.0 })
+    let hips = cube(p, 14286).add(cube(p, 13846)).mul(0.5).add(up.mul(0.02 / TO_M))
+    let neck = cube(p, 14534)
+    let skull = cube(p, 14070)
+    let spine = build.waist + build.rib + build.top
+    let p1 = hips.lerp(neck, build.waist / spine)
+    let p2 = hips.lerp(neck, (build.waist + build.rib) / spine)
+    out[PELVIS] = fit(hips, p1, front, bind[PELVIS], build.waist)
+    out[SPINE] = fit(p1, p2, front, bind[SPINE], build.rib)
+    out[CHEST] = fit(p2, neck, front, bind[CHEST], build.top)
+    out[NECK] = fit(neck, skull, front, bind[NECK], bind[HEAD].origin.sub(bind[NECK].origin).length())
+    out[HEAD] = Move { a: bone(skull, skull.add(up), front), b: bind[HEAD], long: 1.0 }
+    for left in 0..2 {
+        let f: f32 = if left == 0 { 1.0 } else { -1.0 }
+        let low = left * 440
+        let arm = left * 4
+        let sh = cube(p, 14486 - low)
+        let el = cube(p, 14478 - low)
+        let wr = cube(p, 14470 - low)
+        out[CLAV_R + arm] = fit(cube(p, 14494 - low), sh, front, bind[CLAV_R + arm], len[CLAV_R])
+        out[ARM_R + arm] = fit(sh, el, front, bind[ARM_R + arm], build.arm)
+        out[FORE_R + arm] = fit(el, wr, front, bind[FORE_R + arm], build.fore)
+        let index = cube(p, 14414 - low)
+        let middle = cube(p, 14406 - low)
+        let little = cube(p, 14390 - low)
+        let rail = index.sub(little).unit()
+        // The palm normal leaves the palm on both hands.
+        let palm = middle.sub(wr).cross(rail).unit().mul(-f)
+        let hand = bind[HAND_R + arm]
+        let half = bind[FORE_R + arm]
+        let mid = bone(half.origin, half.origin.add(half.y), half.z.add(hand.z))
+        out[TWIST_R + left] = fit(el, wr, front.add(palm), mid, build.fore)
+        let reach = if left == 0 { v(-0.016, 0.087, -0.010) } else { v(0.0, 1.0, 0.0) }
+        let set = if left == 0 { v(-0.002, 0.0, -0.016) } else { v(0.0, 0.0, 0.0) }
+        let seat = bone(hand.point(set), hand.point(set.add(reach)), hand.z)
+        out[HAND_R + arm] = fit(wr, middle, palm, seat, 0.0)
+        for k in 0..5 {
+            let root = moved(out[HAND_R + arm], cube(p, KNUCKLES[k * 4] - low))
+            for j in 0..3 {
+                let a = cube(p, KNUCKLES[k * 4 + j] - low)
+                let b = cube(p, KNUCKLES[k * 4 + j + 1] - low)
+                let d = hand.vector(across(f, if left == 0 { GRIP_DIR[k * 3 + j] } else { LOOSE_DIR[k * 3 + j] })).unit()
+                // Pads: the thumb looks across the palm, the fingers look where they curl.
+                let pad0 = if k == 0 { palm.mul(0.5).sub(rail.mul(0.85)) } else { palm }
+                let pad1 = if left == 0 {
+                    if k == 0 { hand.z.mul(-1.0) } else if k == 1 { hand.z } else if j == 0 { hand.x.mul(f) } else { hand.z.mul(-1.0) }
+                } else if k == 0 { hand.vector(v(-0.75 * f, 0.0, 0.55)) } else { d.cross(hand.x).mul(-1.0) }
+                let to = bone(root, root.add(d), pad1)
+                out[POSED + left * 15 + k * 3 + j] = fit(a, b, pad0, to, 0.0)
+                root = root.add(d.mul(b.sub(a).length() * TO_M))
+            }
+        }
+        let hip = cube(p, 14286 - low)
+        let kn = cube(p, 14278 - low)
+        let an = cube(p, 14270 - low)
+        let toe = cube(p, 14238 - low)
+        out[THIGH_R + arm] = fit(hip, kn, front, bind[THIGH_R + arm], build.thigh)
+        out[SHIN_R + arm] = fit(kn, an, front, bind[SHIN_R + arm], build.shin)
+        out[FOOT_R + arm] = fit(an, toe, up, bind[FOOT_R + arm], build.ball)
+        out[TOE_R + arm] = Move { a: bone(toe, toe.add(v(f * -0.05, 0.0, 1.0)), up), b: bind[TOE_R + arm], long: 1.0 }
+    }
+    out
+}
+
+/// The pose with the two half-twist helpers. `rest` is the bind pose of the 21 rig bones.
+priv fn with_twist(pose: [bloodshot.Transform3D], rest: [bloodshot.Transform3D]) -> Vec<bloodshot.Transform3D> {
+    let out: Vec<bloodshot.Transform3D> = []
+    for i in 0..BONES { out.push(pose[i]) }
+    for left in 0..2 {
+        let f = FORE_R + left * 4
+        let h = HAND_R + left * 4
+        let turn = roll(pose[f], pose[h]) - roll(rest[f], rest[h])
+        if turn > std.f32.PI { turn -= std.f32.TAU }
+        if turn < -std.f32.PI { turn += std.f32.TAU }
+        let c = std.f32.cos(0.5 * turn)
+        let s = std.f32.sin(0.5 * turn)
+        let q = pose[f]
+        out.push(bloodshot.Transform3D { x: q.x.mul(c).sub(q.z.mul(s)), z: q.z.mul(c).add(q.x.mul(s)), ..q })
+    }
+    out
+}
+/// Turn of the hand about the forearm.
+priv fn roll(f: bloodshot.Transform3D, h: bloodshot.Transform3D) -> f32 {
+    std.f32.atan2(h.z.dot(f.x), h.z.dot(f.z))
+}
+
+// ---- Handle ----
+
+/// Push flesh out of the racket: grip from 5 to 111 mm above the wrist, blade above, in the hand frame.
+priv fn clear_racket(p: bloodshot.V3) -> bloodshot.V3 {
+    let gap: f32 = 0.0004
+    if p.y > 0.004 && p.y < 0.119 {
+        let hx = 0.0150 + gap
+        let hz = 0.0124 + gap
+        let ax = std.f32.abs(p.x) / hx
+        let az = std.f32.abs(p.z) / hz
+        let r = std.f32.pow(ax * ax * ax + az * az * az, 1.0 / 3.0)
+        if r < 1.0 && r > 0.01 {
+            // The palm behind the handle always yields backwards.
+            if p.z < 0.004 && p.y < 0.075 {
+                let room = std.f32.pow(std.f32.max(1.0 - ax * ax * ax, 0.0), 1.0 / 3.0)
+                return v(p.x, p.y, -hz * room)
+            }
+            return v(p.x / r, p.y, p.z / r)
+        }
+    }
+    let dy = (p.y - 0.205) / 1.045
+    if p.x * p.x + dy * dy < 0.0835 * 0.0835 && std.f32.abs(p.z) < 0.0070 {
+        return v(p.x, p.y, if p.z < 0.0 { -0.0070 } else { 0.0070 })
+    }
+    p
+}
+
+// ---- Building ----
+
+/// The morphed base at rest, in decimetres: `who` 1 is the left player, 2 the right one.
+priv struct Person { p: Vec<bloodshot.V3>, moves: Vec<Move> }
+
+priv struct Soft { mesh: bloodshot.Mesh3D, skin: Skin }
+/// Pose the cage in the bind pose, then subdivide positions, texture corners and weights together.
+priv fn soften_cage(o: Obj, who: Person, weight: [f32], hand: bloodshot.Transform3D, levels: u32) -> Soft {
+    let zero = v(0.0, 0.0, 0.0)
+    let flat = bloodshot.UV3D { u: 0.0, v: 0.0 }
+    let cage = bloodshot.QuadMesh {}
+    for i in 0..SKIN_VERTS {
+        let q = zero
+        for g in 0..GROUPS {
+            let w = weight[i * GROUPS + g]
+            if w > 0.0 { q = q.add(moved(who.moves[g], who.p[i]).mul(w)) }
+        }
+        let _ = cage.push_vertex(q, flat)
+    }
+    let split = bloodshot.QuadMesh {}
+    let seen: Map<u64, u32> = Map.with_capacity(SKIN_VERTS * 2)
+    for f in 0..o.quad.len() {
+        let q = o.quad[f]
+        let t = o.quv[f]
+        if q[0].to_u64() >= SKIN_VERTS || q[1].to_u64() >= SKIN_VERTS || q[2].to_u64() >= SKIN_VERTS || q[3].to_u64() >= SKIN_VERTS { continue }
+        cage.quads.push(q)
+        let s: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+        for k in 0..4 {
+            let key = q[k].to_u64() * 65536 + t[k].to_u64()
+            s[k] = match seen.lookup(key) {
+                .Some(id) => id
+                .None => {
+                    let id = split.push_vertex(zero, o.vt[t[k].to_u64()])
+                    seen.insert(key, id)
+                    id
+                }
+            }
+        }
+        split.quads.push(s)
+    }
+    let fine = cage.subdivide(levels)
+    let seams = split.subdivide(levels)
+    // Weights ride through the same subdivision, three bones at a time.
+    let n = fine.positions.len()
+    let loads = Vec.filled<f32>(n * 24, 0.0)
+    for c in 0..8 {
+        for i in 0..SKIN_VERTS {
+            let w: [f32; 3] = [0.0, 0.0, 0.0]
+            for k in 0..3 { if c * 3 + k < POSED { w[k] = weight[i * GROUPS + c * 3 + k] } }
+            if c == HAND_R / 3 { for g in 0..15 { w[HAND_R % 3] += weight[i * GROUPS + POSED + g] } }
+            if c == HAND_L / 3 { for g in 15..30 { w[HAND_L % 3] += weight[i * GROUPS + POSED + g] } }
+            cage.positions[i] = v(w[0], w[1], w[2])
+        }
+        let part = cage.subdivide(levels)
+        for i in 0..n {
+            loads[i * 24 + c * 3] = part.positions[i].x
+            loads[i * 24 + c * 3 + 1] = part.positions[i].y
+            loads[i * 24 + c * 3 + 2] = part.positions[i].z
+        }
+    }
+    let place = fine.positions.clone()
+    for i in 0..n {
+        if loads[i * 24 + HAND_R] > 0.3 { place[i] = hand.point(clear_racket(local(hand, place[i]))) }
+    }
+    let bent = Vec.filled<bloodshot.V3>(n, zero)
+    let m = bloodshot.Mesh3D {}
+    let twin = Vec.filled<u32>(seams.positions.len(), 0u32)
+    for f in 0..fine.quads.len() {
+        let q = fine.quads[f]
+        let s = seams.quads[f]
+        let face = place[q[2].to_u64()].sub(place[q[0].to_u64()]).cross(place[q[3].to_u64()].sub(place[q[1].to_u64()]))
+        for k in 0..4 {
+            bent[q[k].to_u64()] = bent[q[k].to_u64()].add(face)
+            twin[s[k].to_u64()] = q[k]
+        }
+        for k in [0u64, 1, 2, 0, 2, 3] { m.indices.push(s[k]) }
+    }
+    let joint: Vec<u8> = []
+    let share: Vec<f32> = []
+    for i in 0..twin.len() {
+        let a = twin[i].to_u64()
+        m.positions.push(place[a])
+        let nrm = bent[a]
+        m.normals.push(if nrm.length() > 0.0 { nrm.unit() } else { v(0.0, 1.0, 0.0) })
+        m.uvs.push(seams.uvs[i])
+        let best: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let bone_id: [u64; 4] = [0, 0, 0, 0]
+        for g in 0..POSED {
+            let w = loads[a * 24 + g]
+            let at: u64 = 4
+            for k in 0..4 { if at == 4 && w > best[k] { at = k } }
+            if at < 4 {
+                let k: u64 = 3
+                while k > at { best[k] = best[k - 1]; bone_id[k] = bone_id[k - 1]; k -= 1 }
+                best[at] = w
+                bone_id[at] = g
+            }
+        }
+        let sum = best[0] + best[1] + best[2] + best[3]
+        for k in 0..4 { joint.push(bone_id[k].to_u8()); share.push(best[k] / sum) }
+    }
+    Soft { mesh: move m, skin: Skin { joint: move joint, weight: move share } }
+}
+
+/// Build one player: 1 is the left player, 2 the right one.
+priv fn flesh(mut g: bloodshot.Geometry3D, build: Build, who: u8, pores: bloodshot.Map3D) -> Flesh needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    let o = obj("$HUMAN/base.obj")?
+    let weight = read_weights()?
+    let rig = bind_pose(build)
+    let bind = with_twist(rig.view_of(), rig.view_of())
+    let p = o.v.clone()
+    shape(mut p, who)?
+    let to = moves(p.view_of(), bind.view_of(), build)
+    let man = Person { p: move p, moves: move to }
+    let soft_body = soften_cage(o, man, weight.view_of(), bind[HAND_R], 1u32)
+    let skin_file = if who == 1u8 { "young_caucasian_male/young_lightskinned_male_diffuse.png" } else { "young_caucasian_male2/young_lightskinned_male_diffuse2.png" }
+    let sheet = bloodshot.decode_image_rgba("$HUMAN/skins/$skin_file")?
+    let hair = haircut(mut g, man, bind[HEAD], who)?
+    let face = face_parts(mut g, man, bind[HEAD], who)?
+    let albedo = g.image(sheet.width, sheet.height, sheet.rgba.view_of())?
+    let paint = blush(soft_body.mesh, soft_body.skin, bind.view_of(), build)
+    let rest = bloodshot.Mesh3D { positions: soft_body.mesh.positions.clone(), normals: soft_body.mesh.normals.clone() }
+    let skin = Skin { joint: soft_body.skin.joint.clone(), weight: soft_body.skin.weight.clone() }
+    let dyn = g.painted_dynamic_mesh(move soft_body.mesh, paint.view_of(), true)?
+    Flesh {
+        dyn, rest: move rest, skin: move skin, bind: move bind, face, hair: move hair, albedo, pores, dark: who == 2u8
+        tone: if who == 1u8 { v(0.88, 0.80, 0.74) } else { v(0.47, 0.37, 0.30) }
+    }
+}
+/// Fine relief shared by both players, one map over the whole body sheet.
+priv fn pore_map(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let n: u32 = 1024u32
+    let (near, _) = bloodshot.worley_tile(n, n, 190u32, 190u32, 5u32)
+    let (wide, _) = bloodshot.worley_tile(n, n, 64u32, 64u32, 9u32)
+    let soft_noise = bloodshot.fbm_tile(n, n, 24u32, 4u32, 3u32)
+    let h = bloodshot.Field2D.zeros(n, n)
+    for i in 0..h.data.len() {
+        let pit = std.f32.max(0.45 - near.data[i], 0.0)
+        h.data[i] = -1.5 * pit * soft_noise.data[i] + 0.25 * std.f32.min(wide.data[i], 0.6) + 0.5 * soft_noise.data[i]
+    }
+    let c = h.to_normal(2.2, .Repeat)
+    let big: u32 = 4096u32
+    let out = bloodshot.Color2D { w: big, h: big }
+    for y in 0u64..4096 {
+        for x in 0u64..4096 {
+            let i = (y % 1024) * 1024 + x % 1024
+            out.r.push(c.r[i]); out.g.push(c.g[i]); out.b.push(c.b[i]); out.a.push(1.0)
+        }
+    }
+    out.upload_normal16(mut g)?
+}
+
+// ---- Placing ----
+
+priv fn skin_look(f: Flesh) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: f.tone, albedo_map: f.albedo, normal_map: f.pores, normal_strength: 0.55, specular_aa: 1.0
+        roughness: if f.dark { 0.46 } else { 0.50 }, base_ior: 1.4
+        subsurface: if f.dark { 0.0006 } else { 0.0010 }
+        clearcoat: 0.22, coat_roughness: 0.30, coat_ior: 1.35
+    }
+}
+/// Place one player over the shutter. `open` and `close` are the 21 rig bones; `look` is the point the eyes follow.
+priv fn flesh_at(mut s: bloodshot.Scene3D, f: Flesh, open: [bloodshot.Transform3D], close: [bloodshot.Transform3D], t_open: u64, t_close: u64, look: bloodshot.V3) {
+    let a = with_twist(open, f.bind.view_of())
+    let b = with_twist(close, f.bind.view_of())
+    let m0 = motions(f.bind.view_of(), a.view_of())
+    let m1 = motions(f.bind.view_of(), b.view_of())
+    let posed = Posed { open: skinned(f.rest, f.skin, m0.view_of()), close: skinned(f.rest, f.skin, m1.view_of()), t_open }
+    let id = bloodshot.Transform3D {}
+    s.dynamic_shutter_instance(f.dyn, posed, t_open, t_close, id, id, skin_look(f))
+    face_at(mut s, f.face, open[HEAD], close[HEAD], look)
+    hair_at(mut s, f.hair, open[HEAD], close[HEAD])
+}

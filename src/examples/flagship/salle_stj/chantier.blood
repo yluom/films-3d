@@ -1,13 +1,15 @@
 /// The prologue: the hall closed for works, the old sodium lamps dying, a player left in the dark, the new LED panels, the show.
 namespace bloodshot.salle_stj
 
-pub const PROLOGUE_S: f32 = 12.6
+pub const PROLOGUE_S: f32 = 14.9
 pub const CUT_HPS: f32 = 2.6
 /// The player alone in the dark, from `CUT_HERO` to `CUT_BACK`; the panels start while his face fills the frame.
 pub const CUT_HERO: f32 = 4.1
 pub const CUT_LED: f32 = 7.75
 pub const CUT_BACK: f32 = 8.05
-pub const CUT_SHOW: f32 = 10.6
+/// The show is on: a slow travelling along the table, up to its inscription.
+pub const CUT_TABLE: f32 = 10.6
+pub const CUT_SHOW: f32 = 12.9
 /// The club tables make way for the match court in the dark, once the last lamp is out.
 priv const SWAP: f32 = 4.1
 /// The show runs down the hall, one arch at a time from the far end, first at `ARCH_AT`, then every `ARCH_STEP`.
@@ -18,7 +20,7 @@ pub const BIG_HIT: f32 = 9.50
 /// The magenta side trusses take over from the beam pairs of the arches.
 pub const SIDES_AT: f32 = 9.85
 /// One last breath of the whole rig in the flight.
-pub const LAST_ACCENT: f32 = 11.60
+pub const LAST_ACCENT: f32 = 13.90
 /// Clock of the camera push only.
 pub const IGNITE: f32 = 9.90
 
@@ -238,7 +240,15 @@ pub fn prologue_camera(shot: f32, t: f32) -> bloodshot.Camera3D {
         let eye = at(-1.95, 1.12, 0.10).lerp(at(-2.72, 0.98, 0.42), k)
         return view(eye.add(h), at(-5.0, 0.86, 0.42).lerp(at(-5.0, 0.76, 0.62), k), at(-4.75, 0.6, 0.98), 0.035, 2.0)
     }
-    if shot >= CUT_BACK && shot < CUT_SHOW {
+    if shot >= CUT_TABLE && shot < CUT_SHOW {
+        let u = (t - CUT_TABLE) / (CUT_SHOW - CUT_TABLE)
+        let k = 0.45 * u + 0.55 * ramp(0.0, 1.0, u)
+        // Low along the side of the table, from the lit corner to the name on the base.
+        let eye = bezier(at(-2.15, 0.98, 1.35), at(-1.55, 0.80, 1.95), at(-0.70, 0.62, 2.10), at(-0.12, 0.56, 1.90), k)
+        let aim = at(-0.75, 0.70, 0.55).lerp(at(0.0, 0.41, 0.45), ramp(0.0, 0.85, k))
+        return view(eye.add(h.mul(0.6)), aim, aim, 0.030 + 0.004 * k, 3.2)
+    }
+    if shot >= CUT_BACK && shot < CUT_TABLE {
         // The same viewpoint again, then a push toward the player who finds himself on a match court.
         let k = ramp(CUT_BACK + 0.35, IGNITE + 0.35, t)
         let u = ramp(0.0, 1.0, k)
@@ -280,7 +290,9 @@ priv fn breath(t: f32, at_s: f32) -> f32 {
 pub fn prologue_leds(t: f32) -> LedState {
     // The panels are hung in the dark, once the old side lamps are out.
     if t < SWAP { return LedState { wave: 0.0, hung: false } }
-    if t < CUT_BACK { return LedState { sweep: t - PROLOGUE_S, dressed: true } }
+    // The beams keep the phase of the first cut of the film up to the table shot.
+    let sweep = if t < CUT_TABLE { t - 12.6 } else { t - PROLOGUE_S }
+    if t < CUT_BACK { return LedState { sweep, dressed: true } }
     let arch = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0]
     for i in 0..6 {
         let at_s = ARCH_AT + ARCH_STEP * (5 - i).to_f32()
@@ -290,18 +302,18 @@ pub fn prologue_leds(t: f32) -> LedState {
     // Court and public come up with the arches; the hit does the rest.
     let dawn = ramp(ARCH_AT - 0.05, BIG_HIT - 0.15, t)
     LedState {
-        show: 1.0, sweep: t - PROLOGUE_S, dressed: true, crowd: 0.25 + 0.75 * dawn, arch, pairs: 1.0 - ramp(BIG_HIT, SIDES_AT, t), night: if t < CUT_SHOW { 55.0 - 37.0 * ramp(8.6, BIG_HIT, t) } else { 1.0 }
+        show: 1.0, sweep, dressed: true, crowd: 0.25 + 0.75 * dawn, arch, pairs: 1.0 - ramp(BIG_HIT, SIDES_AT, t), night: if t < CUT_TABLE { 55.0 - 37.0 * ramp(8.6, BIG_HIT, t) } else { 1.0 }
         fan: ramp(BIG_HIT, BIG_HIT + 0.40, t), heads: ramp(BIG_HIT, BIG_HIT + 0.40, t), sides: ramp(SIDES_AT, SIDES_AT + 0.35, t), screen: ramp(BIG_HIT, BIG_HIT + 0.25, t)
-        key: 0.10 + 0.50 * dawn + 0.40 * court, accent: (if t < CUT_SHOW { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_SHOW { 1.0 + 0.7 * court } else { 1.0 }
+        key: 0.10 + 0.50 * dawn + 0.40 * court, accent: (if t < CUT_TABLE { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_TABLE { 1.0 + 0.7 * court } else { 1.0 }
         // The flight ends inside the blue beam, with the visitor behind it: the beam goes down on the way there.
-        veil: 1.0 - 0.92 * ramp(11.333, 12.0, t)
+        veil: 1.0 - 0.92 * ramp(13.633, 14.3, t)
     }
 }
 
 /// Match seconds: the winner lands, then the close view of our player opens and gives way to the last wide view.
-pub const WINNER_LANDS: f32 = 8.43
-pub const JOY_IN: f32 = 9.0
-pub const JOY_OUT: f32 = 10.54
+pub const WINNER_LANDS: f32 = 9.63
+pub const JOY_IN: f32 = 10.20
+pub const JOY_OUT: f32 = 11.74
 /// Panels during the match, `t` in match seconds. The beams carry on from the prologue.
 pub fn match_leds(t: f32) -> LedState { LedState { white: 0.0, show: 1.0, sweep: t, dressed: true, key: 1.0, crowd: 1.0, joy: t - WINNER_LANDS, feet: t >= JOY_IN, solo: if t >= JOY_IN && t < JOY_OUT { 1.0 } else { 0.0 }, finale: ramp(JOY_OUT, JOY_OUT + 0.7, t) } }
 
@@ -309,7 +321,7 @@ pub fn match_leds(t: f32) -> LedState { LedState { white: 0.0, show: 1.0, sweep:
 pub fn prologue_trace(t: f32) -> bloodshot.Trace3D {
     // From the end of the hall the first arches stand past the usual reach of the haze.
     let air = show_air(prologue_leds(t).show, t)
-    let far = t >= CUT_BACK && t < CUT_SHOW
+    let far = t >= CUT_BACK && t < CUT_TABLE
     bloodshot.Trace3D { air: bloodshot.Air3D { distance: if far { 38.0 } else { air.distance }, ..air }, exposure: 0.74, ..trace() }
 }
 pub fn match_trace(t: f32) -> bloodshot.Trace3D { bloodshot.Trace3D { air: show_air(0.8, PROLOGUE_S + t), ..trace() } }
