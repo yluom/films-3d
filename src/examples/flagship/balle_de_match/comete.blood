@@ -174,16 +174,18 @@ priv fn tongue_at(r: Rally, k: View, ends: [f32; 4], g: f32, e: u64, off: bloods
 /// One tapered tongue on the way of the ball, `[wa, wb]` when the shutter opens and when it closes, from share `from` of
 /// the flame over `long` of it. `off` moves it sideways, and `under` is the half width of the tongue it is laid upon.
 priv fn tongue(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View, ends: [f32; 4], from: f32, long: f32, wide: f32, off: bloodshot.V3, under: f32, wave: f32, tone: bloodshot.V3) {
-    let n: u64 = 44
+    let n: u64 = 144 // Close enough for a drawn edge at 1080x1920: the links stand out by less than half a pixel.
     for j in 0..n {
         let u = j.to_f32() / n.to_f32()
         let fat = wide * flame_shape(u)
         if fat < 0.0002 { continue }
         let half = [bloodshot.Transform3D {}, bloodshot.Transform3D {}]
+        // A side tongue leans on the edge of the flame, however thin it gets: no gap between them.
+        let lean = if off.length() > 0.0 { off.unit().mul(0.80 * fat) } else { off }
         for e in 0..2u64 {
             let (p, q) = (tongue_at(r, k, ends, from + long * u, e, off, under, wave), tongue_at(r, k, ends, from + long * (u + 1.0 / n.to_f32()), e, off, under, wave))
             let step = q.sub(p)
-            half[e] = bloodshot.Transform3D.align_y(p.lerp(q, 0.5), step.unit()).scaled(fat, std.f32.max(fat, 2.2 * step.length()), fat)
+            half[e] = bloodshot.Transform3D.align_y(p.lerp(q, 0.5).add(lean), step.unit()).scaled(fat, std.f32.max(fat, 2.2 * step.length()), fat)
         }
         // Where the way folds at a hit, a link must not turn over within the exposure: it only slides.
         let (m, c) = (half[0], half[1])
@@ -228,8 +230,8 @@ priv fn flame(r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View, wide: f32, wa
     tongue(r, fx, mut s, k, ends, 0.02, 0.98, 0.84 * rad, none, 0.0, wave, PINK)
     tongue(r, fx, mut s, k, ends, 0.02, 0.64, 0.54 * rad, none, 0.84 * rad, wave, ROSE)
     tongue(r, fx, mut s, k, ends, 0.02, 0.36, 0.28 * rad, none, 1.36 * rad, wave, MILK)
-    tongue(r, fx, mut s, k, ends, 0.05, 0.60, 0.17 * rad, UP.mul(1.02 * rad), 0.0, wave, ICE)
-    tongue(r, fx, mut s, k, ends, 0.09, 0.40, 0.14 * rad, UP.mul(-1.04 * rad), 0.0, wave, ICE)
+    tongue(r, fx, mut s, k, ends, 0.05, 0.60, 0.17 * rad, UP.mul(0.83 * rad), 0.0, wave, ICE)
+    tongue(r, fx, mut s, k, ends, 0.09, 0.40, 0.14 * rad, UP.mul(-0.83 * rad), 0.0, wave, ICE)
 }
 
 // ---- Hits and bounces ----
@@ -538,7 +540,7 @@ priv fn behind(k: View, p: bloodshot.V3, deep: f32) -> bloodshot.V3 { k.eye.add(
 /// A round of the aura under the shutter.
 priv fn glow(fx: Fx, mut s: bloodshot.Scene3D, k: View, a: bloodshot.V3, b: bloodshot.V3, deep: f32, rad: f32, tone: bloodshot.V3) {
     let big = rad * deep / a.sub(k.eye).dot(k.way)
-    let pose = bloodshot.Transform3D.at(behind(k, a, deep)).scaled(big, big, 0.3 * big)
+    let pose = bloodshot.Transform3D.at(behind(k, a, deep)).scaled(big, big, 0.12 * big)
     s.moving_instance(fx.orb, pose, bloodshot.Transform3D { origin: behind(k, b, deep), ..pose }, flat(tone))
 }
 /// One tongue of the aura, its foot at `c`, that climbs along `dir` and sways to `side`.
@@ -585,13 +587,22 @@ priv fn aura(p: Player, r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
     let coats = [(deep + 0.10, 0.022f32 + 0.050 * power * beat, PINK, if gone < 0.6 { thin } else { 0.0 }), (deep + 0.03, 0.004 + 0.030 * power * beat, ROSE, if gone < 0.1 { 1.0f32 } else { 0.0 }), (deep - 0.04, -0.022 + 0.012 * power, MILK, if gone < 0.1 { 1.0f32 } else { 0.0 })]
     let seed: u32 = 4000u32
     for h in hugs() {
-        for i in 0..h.n {
-            let u = (i.to_f32() + 0.5) / h.n.to_f32()
+        // The coats are chains of discs, close together: their edge is one line at full size.
+        let links = (h.n - 1) * 7 + 1
+        for i in 0..links {
+            let u = 0.5 + (if links > 1 { i.to_f32() / (links - 1).to_f32() - 0.5 } else { 0.0 }) * (1.0 - 1.0 / h.n.to_f32())
             let (a, b) = (open[h.a].origin.lerp(open[h.b].origin, u), close[h.a].origin.lerp(close[h.b].origin, u))
             let rad = h.ra + (h.rb - h.ra) * u
             let push = a.sub(core).add(UP.mul(0.05)).unit().mul(spread)
             let back = std.f32.max(a.sub(k.eye).dot(k.way) + rad + 0.06 - deep, 0.0) // A limb behind him keeps it behind the limb.
             for c in coats { if c.3 > 0.0 { glow(fx, mut s, k, a.add(push), b.add(push), c.0 + back, (rad + c.1) * c.3, c.2) } }
+        }
+        for i in 0..h.n {
+            let u = (i.to_f32() + 0.5) / h.n.to_f32()
+            let (a, b) = (open[h.a].origin.lerp(open[h.b].origin, u), close[h.a].origin.lerp(close[h.b].origin, u))
+            let rad = h.ra + (h.rb - h.ra) * u
+            let push = a.sub(core).add(UP.mul(0.05)).unit().mul(spread)
+            let back = std.f32.max(a.sub(k.eye).dot(k.way) + rad + 0.06 - deep, 0.0)
             // Tongues climb from both sides of the limb, in turn.
             for e in 0u32..2u32 {
                 seed += 7u32
@@ -602,10 +613,11 @@ priv fn aura(p: Player, r: Rally, fx: Fx, mut s: bloodshot.Scene3D, k: View) {
                 let side: f32 = if e == 0u32 { 1.0 } else { -1.0 }
                 let dir = up.add(right.mul(side * (0.40 * (1.0 - q) + 0.10))).unit()
                 let long = power * (0.16 + 0.36 * chance(key + 3u32) * chance(key + 4u32)) * std.f32.sin(std.f32.PI * std.f32.pow(q, 0.7)) * thin * thin
-                let wide = 0.20 * long + 0.010 * thin
+                let wide = 0.23 * long // Slim from its birth: a stub would be a bump on the edge.
+                if long < 0.05 { continue }
                 let foot = a.add(push).add(right.mul(side * rad * 0.80)).add(up.mul(0.12 * q * power))
                 lick(fx, mut s, k, behind(k, foot, deep + back + 0.08), dir, -side, long * 1.15, wide * 1.15, if (seed / 7u32) % 6u32 == 0u32 { ICE } else { PINK })
-                lick(fx, mut s, k, behind(k, foot, deep + back + 0.01), dir, -side, 0.60 * long, 0.55 * wide, ROSE)
+                lick(fx, mut s, k, behind(k, foot, deep + back + 0.045), dir, -side, 0.60 * long, 0.55 * wide, ROSE)
             }
         }
     }

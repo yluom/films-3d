@@ -1,0 +1,15 @@
+# Tours de la version 2
+1. Montage resserré (27,4 s au lieu de 28,3) : gestes tenus jusqu'à la fin, gros plans de balle raccourcis, vue du toit retirée, plan du joueur ébloui prévu, visages plus nets dans les gestes rapides.
+2. Son refait : la mise en lumière devient le moment le plus fort du film, silence juste avant, début audible au téléphone, foule qui crie sur TCHOLÉ. Impact du point gagnant recalé (70 ms de retard corrigés).
+3. Effets et titres : étoiles d'impact sur la raquette et plus sur le ventre, coup gagnant dessiné sur deux images à plat, premier gros plan de balle simple et second qui monte, textes remontés dans la zone sûre des téléphones, fin « Ça brille ! Place aux panneaux LED ».
+4. Caméras : la plongée vers le joueur part de plus près (le visiteur et la table se lisent), la dernière vue avance franchement sur la table.
+5. Lumière et salle : vieille lampe qui saute dans les dix premières images, panneau « On change les lampes ! », vieux gymnase sombre, yeux de cartoon qui s'ouvrent dans le noir, puis panneaux LED blancs seuls pendant 1,2 s avant le spectacle ; joueur grand dans l'image, vu de face ébloui ; public moins rose, score du juge à jour.
+6. Lumière, deuxième passe : lampes suspendues qui s'éteignent une à une, noir plus noir, sol bleu profond pendant le match, la salle se vide de sa lumière pendant l'aura puis tout revient sur la frappe, plein feu sur « Ça brille ! ».
+7. Son, deuxième passe : lumière aspirée puis rendue pendant l'aura, bruits de lampes, cri du public refait avec de vraies foules, toux artificielle retirée, musique à sa vraie hauteur, boucle sans clic.
+8. Gestes et visages refaits : topspins qui s'enroulent jusqu'au bout avec l'impact à côté du corps, vrai plongeon du visiteur, service propre, « huh » qui se lit, joueur ébloui puis ravi, victoire en saut ; bords de maillot nets.
+9. Critique par deux regards neufs (7,3 et 7,5 sur 10), puis : montée dans le noir raccourcie de 0,6 s, la caméra passe devant la balle à la fin du gros plan pour garder le sens du jeu.
+10. Interrupteur « Panneaux LED » qui passe sur ON à l'allumage, fin plus lisible et plus sonore, salle plus claire pendant le match, montée dans le noir plus visible, lettrages parasites retirés.
+11. Fin remise en scène : les deux joueurs devant la table, le visiteur hausse les épaules, ils se tapent la raquette au moment où « Ça brille ! » s'allume. Plongeon dégagé de la balle, bras levés corrigés, service lisible.
+12. Nom du club cerné et lisible en pleine lumière, interrupteur qui apparaît dans le noir et bascule pile sur l'allumage, tape de raquettes franche, main du visiteur loin du visage, service plus vif, épaules des bras levés.
+13. Contrôle sur seize images Full HD : petites craquelures du maillot supprimées, bords de la flamme et de l'aura redessinés, un seul claquement de raquettes.
+14. L'interrupteur OFF s'allume plus tôt, au milieu des yeux grands ouverts, pour qu'on ait le temps de le lire ; le short ne perce plus le maillot au service.

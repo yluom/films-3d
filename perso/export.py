@@ -15,10 +15,13 @@ def weigh(P,allowed,soft):
     W=np.zeros((len(P),40),np.float32);W[:,allowed]=g;return W/W.sum(1,keepdims=True)
 def split(W,f,tw,P):
     t=np.clip(((P-BIND[f]['o'])@BIND[f]['y'])/LEN[f],0,1);k=step(.12,.80,t);W[:,tw]=W[:,f]*k;W[:,f]*=1-k
-def pack(ms,name):
+def pack(ms,name,soft=False):
+    # soft: four bones a point, and the weight of the fifth taken off all four, so that a bone comes in and goes out at 0 (else the cloth tears where two bones swap)
     V=[];N=[];U=[];C=[];J=[];G=[];I=[];M=[];n=0
     for m,W in ms:
-        o=np.argsort(-W,axis=1)[:,:4];g=np.take_along_axis(W,o,1);g=g/g.sum(1,keepdims=True);V.append(m.v);N.append(m.n);U.append(m.uv);C.append(m.c);J.append(o);G.append(g)
+        o=np.argsort(-W,axis=1)[:,:4];g=np.take_along_axis(W,o,1)
+        if soft:g=np.maximum(g-np.sort(W,axis=1)[:,-5:-4],0)
+        g=g/g.sum(1,keepdims=True);V.append(m.v);N.append(m.n);U.append(m.uv);C.append(m.c);J.append(o);G.append(g)
         M.append(getattr(m,'morph',np.zeros((len(m.v),4),np.float32)));q=m.q;I.append(np.concatenate([q[:,[0,1,2]],q[:,[0,2,3]]])+n);n+=len(m.v)
     f=np.concatenate([np.concatenate(x).astype(np.float32) for x in(V,N,U,C,G,M)],1);idx=np.concatenate(I).astype('<u4');J=np.concatenate(J).astype(np.uint8)
     open(D+name+'.toon','wb').write(struct.pack('<II',len(f),idx.size)+f.astype('<f4').tobytes()+J.tobytes()+idx.tobytes());print(name,len(f),idx.size//3,round(time.time()-t0,1))
@@ -27,8 +30,13 @@ b=body(.0030*Q);sk=[]
 TR=[PELVIS,SPINE,CHEST,CLAV_R,ARM_R,CLAV_L,ARM_L]
 def shirt_w(P):
     W=weigh(P,TR,.055);k=step(.105,.180,np.abs(P[:,2]))
-    for a,c in((ARM_R,CLAV_R),(ARM_L,CLAV_L)):
+    z=P[:,2];top=step(1.30,1.42,P[:,1])
+    for a,c,e in((ARM_R,CLAV_R,1.),(ARM_L,CLAV_L,-1.)):
         for j,f in((a,1.),(c,.75)):d=W[:,j]*(1-k)*f;W[:,j]-=d;W[:,CHEST]+=d
+        # the yoke rises with the girdle, from the collar out: no notch beside a raised arm
+        d=W[:,CHEST]*top*.85*step(.035,.150,e*z);W[:,CHEST]-=d;W[:,c]+=d
+    # on the flank the pelvis lets go before the arm and the collarbone take hold: never five bones at one point
+    d=W[:,PELVIS]*step(1.08,1.24,P[:,1]);W[:,PELVIS]-=d;W[:,SPINE]+=d
     # the hem gives way to the thighs
     h=.42*step(1.00,.86,P[:,1]);r=step(-.06,.06,P[:,2]);W*=(1-h)[:,None];W[:,THIGH_R]+=h*r;W[:,THIGH_L]+=h*(1-r);return W
 sh=b['shirt'];W=shirt_w(sh.v);cl=[(sh,W),(b['collar'],weigh(b['collar'].v,[CHEST,NECK],.03)*0+np.eye(40,dtype=np.float32)[CHEST]*.8+np.eye(40,dtype=np.float32)[NECK]*.2),(b['shorts'],weigh(b['shorts'].v,[PELVIS,THIGH_R,THIGH_L],.045)),(b['socks'],weigh(b['socks'].v,[SHIN_R,FOOT_R,SHIN_L,FOOT_L],.03))]
@@ -37,7 +45,7 @@ def sides(m,W,R,L):
     r=m.v[:,2]>0;W[np.ix_(r,L)]=0;W[np.ix_(~r,R)]=0;W/=W.sum(1,keepdims=True)
 sides(b['socks'],cl[3][1],[SHIN_R,FOOT_R],[SHIN_L,FOOT_L])
 z=b['shorts'].v[:,2];k=step(-.03,.03,z);w=cl[2][1];tot=w[:,THIGH_R]+w[:,THIGH_L];low=step(.86,.80,b['shorts'].v[:,1]);tot=np.where(low>0,np.maximum(tot,low),tot);w[:,PELVIS]=1-tot;w[:,THIGH_R]=tot*k;w[:,THIGH_L]=tot*(1-k)
-pack(cl,'tissu')
+pack(cl,'tissu',True)
 hd=build_head(.0032*Q);h=hd['head'];P=h.v
 def morphs(m):
     P=m.v;j=jaw_down(P[:,1],P[:,2],1.);d=bend_face(P,0,1.)-P;m.morph=np.stack([j,-0*j,j*0,j*0],1).astype(np.float32);m.sm=d
@@ -50,7 +58,7 @@ if 'tuft' in hd:sk.append(stiff(world(hd['tuft']),HEAD))
 sk[-1:]=sk[-1:]
 lg=b['legs'];W=weigh(lg.v,[THIGH_R,SHIN_R,FOOT_R,THIGH_L,SHIN_L,FOOT_L],.035);sides(lg,W,[THIGH_R,SHIN_R,FOOT_R],[THIGH_L,SHIN_L,FOOT_L]);sk.append((lg,W))
 for kx,(a,f,hh,tw,fb) in dict(armR=(ARM_R,FORE_R,HAND_R,21,[]),armL=(ARM_L,FORE_L,HAND_L,22,list(range(23,31)))).items():
-    m=b[kx];p=into(hh,m.v);W=weigh(m.v,[a,f,hh],.032);split(W,f,tw,m.v)
+    m=b[kx];p=into(hh,m.v);W=weigh(m.v,[a,f,hh],.024);split(W,f,tw,m.v)
     if fb:
         # palm to fingers, and never a neighbour's bone
         F=np.stack([span(m.v,j) for j in fb],1);dg=np.minimum(F[:,0::2],F[:,1::2]);best=dg.argmin(1);palm=np.linalg.norm(p-np.stack([np.clip(p[:,0],-.030,.030),np.clip(p[:,1],0,.080),np.full(len(p),-.007)],1),axis=1)
@@ -68,7 +76,7 @@ if not V2:
     for n,m in decals().items():
         W=shirt_w(m.v)
         if n=='short':W[:]=0;W[:,THIGH_L]=1
-        pack([(m,W)],n)
+        pack([(m,W)],n,True)
 # height of the face under the mouth: 65 x 81 table over x -.08..+.08, y -.10..+.10, open mouth 0, then the constant MY
 x,y=np.meshgrid(np.linspace(-.08,.08,65),np.linspace(-.10,.10,81));z=surf_z(faceonly,x.astype(np.float32),y.astype(np.float32));open(D+'face.toon','wb').write(np.float32([MY]).tobytes()+z.astype('<f4').tobytes())
 print('FB',[[round(float(v),4) for v in into(HAND_L,f['o'][None])[0]]+[round(float(v),4) for v in (f['y']@BIND[HAND_L]['x'],f['y']@BIND[HAND_L]['y'],f['y']@BIND[HAND_L]['z'])]+[round(f['l'],4)] for f in FB])

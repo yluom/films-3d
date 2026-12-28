@@ -5,22 +5,27 @@ its line says otherwise. Licences were read on 27 and 28 December 2026. The clip
 
 ## To credit wherever the film is shown
 
-> Music: "Uprising" and "Hyperion" by Scott Buckley (www.scottbuckley.com.au), released under CC BY 4.0, edited.
+> Music: "Uprising" by Scott Buckley (www.scottbuckley.com.au), released under CC BY 4.0, edited.
 > Sounds: "Cinematic Impact 03" by BurghRecords, "Cinematic Impact Boom Drama 2022" by EminYILDIRIM, "Tension Building Riser Whoosh SFX 1.wav" by original_sound, "long wispy woosh3.wav" by newagesoup (freesound.org), CC BY, edited.
 
 ## Score, by Scott Buckley
+
+In the cartoon's version 2 "Hyperion" is no longer heard: every passage is from "Uprising". `m-coup`, `m-show`, `m-table` and
+`m-montee` run 1.1111 times faster at their own pitch (Rubber Band 4.0.0, fine engine), with their attack 0.100 s into the file
+(`fabrique/fabrique.py`).
 
 | File | What it is | Title and page | Licence |
 |---|---|---|---|
 | `m-sombre.wav` | drums in the dark | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-rayon.wav` | the beam | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-coup.wav` | the big hit | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
+| `m-show.wav` | the second accent, the show starts | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-montee.wav` | the rise to the match | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-service.wav` | hush of the serve | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-echange.wav` | the rally and its stop | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-retour.wav` | the return on the landing | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 | `m-fin.wav` | last bars | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
-| `m-table.wav` | the table | [Hyperion](https://www.scottbuckley.com.au/library/hyperion/) | CC BY 4.0 |
+| `m-table.wav` | the table | [Uprising](https://www.scottbuckley.com.au/library/uprising/) | CC BY 4.0 |
 
 ## Other sounds added for version 2
 
@@ -76,3 +81,42 @@ Built only from recordings listed in this file (speed curves, filters, flanging,
 | `jet.wav` | the ball leaves, slowed with the picture | `souffle-fort`, `souffle-long`, `tonnerre` |
 | `turbo.wav` | the ball speeds up again | `souffle-long`, `passe`, `tonnerre` |
 | `relance.wav` | wave and re-launch on the bounce | `boum`, `tonnerre`, `souffle-fort`, `passe` |
+
+`aspiration.wav` and `bille.wav` are no longer used.
+
+## Made for version 2 of the cartoon
+
+Built by `fabrique/fabrique.py` from recordings listed in this file and from plain synthesis (noise and sines); nothing new was
+downloaded, and no voice of a person was synthesised. `plongeon.wav` contains `passe`, which is CC BY: it stays under the credit at
+the top. The others hold CC0 recordings only.
+
+| File | What it is | Made from |
+|---|---|---|
+| `gresillement.wav` | the tired sodium lamp | `ronflement`, synthesis |
+| `pop.wav` | its tube lets go | `disjoncteur`, synthesis |
+| `bille.wav` | a ball bounces and rolls in the dark | `table`, `sec`, synthesis |
+| `souffle-nez.wav` | a breath in, a breath out | synthesis |
+| `coeur-clair.wav` | a heartbeat that a phone can play | `coeur`, synthesis |
+| `cligne.wav`, `clignes.wav` | eyes that open: six pairs, then dozens | `table`, `sec`, synthesis |
+| `filament.wav` | a lamp that cools, seven takes | `metal`, synthesis |
+| `coupure.wav` | the light sucked out of the hall | `contacteur`, `disjoncteur`, `souffle-fort`, synthesis |
+| `retour.wav` | the light thrown back | `contacteur`, `disjoncteur`, synthesis |
+| `declic.wav` | the switch on "Ça brille !" | `contacteur`, `disjoncteur`, `souffle-fort`, synthesis |
+| `claque.wav` | the snap of the seven groups of lamps | `disjoncteur`, `metal` |
+| `pas.wav` | the foot that taps | `sec`, `semelles`, synthesis |
+| `bascule.wav` | the whole hall switches on, row after row | `contacteur`, `disjoncteur`, synthesis |
+| `stupeur.wav` | the crowd gasps | `clameur`, `oh` |
+| `whoa.wav` | the crowd in the face of the hero | `oh`, `souffle-fort` |
+| `paume.wav` | the ball in the open hand | `sec`, synthesis |
+| `plongeon.wav` | the dive of the camera | `souffle-long`, `passe` |
+| `toupie.wav` | the ball alone, spinning | synthesis |
+| `charge.wav` | the aura loads | `souffle-fort`, `cymbale`, synthesis |
+| `boulet.wav` | the bright part of the large hits | `metal`, `disjoncteur`, synthesis |
+| `glisse.wav` | the visitor slides, his sole cries | `semelles`, synthesis |
+| `foule-cri.wav` | the hall shouts on two accents | `clameur`, `oh`, `applaudissements` |
+| `etincelle.wav` | one small sparkle | synthesis |
+
+## A place for the club's voice
+
+`tchole.wav` does not exist yet. Record "TCHOLÉ !", save it here as 48 kHz stereo 16-bit WAV with the attack of the "TCH" at its
+first instant and the "LÉ" 0.36 s later, build again: it is played at match second 10.40 and the shout of the hall steps back.

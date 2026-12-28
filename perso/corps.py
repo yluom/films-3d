@@ -13,7 +13,7 @@ SHIRT=[(1.52,.056,.056),(1.475,.076,.068),(1.45,.100,.078),(1.415,.136,.094),(1.
 HEM=.872;CUFF=.205
 def shirtf(P):
     Q=absz(P);d=tube(P,SHIRT,.004);s=limb(Q,along(ARM_R,.010)+V(0,-.018,0),along(ARM_R,.26),.054,.090)
-    cut=plane(Q,along(ARM_R,CUFF),BIND[ARM_R]['y']);inn=np.maximum(limb(Q,along(ARM_R,.10)+V(0,-.012,0),along(ARM_R,.30),.052,.076),-plane(Q,along(ARM_R,CUFF-.045),BIND[ARM_R]['y']))
+    cut=plane(Q,along(ARM_R,CUFF),BIND[ARM_R]['y']);inn=np.maximum(limb(Q,along(ARM_R,.10)+V(0,-.012,0),along(ARM_R,.30),.052,.076),-plane(Q,along(ARM_R,CUFF-.014),BIND[ARM_R]['y']))
     s=smax(smax(s,cut,.010),-inn,.006);d=smax(d,P[...,1]-1.487,.012);d=smin(d,s,.055)
     d=smax(d,HEM-P[...,1],.010);hol=np.maximum(tube(P,[(a,b-.013,c-.013) for a,b,c in SHIRT],.004),P[...,1]-(HEM+.05));return smax(d,-hol,.006)
 def collarf(P):
@@ -72,17 +72,30 @@ def griphand(p):
 def armf(P,right):
     a=ARM_R if right else ARM_L;f=a+1;h=a+2;d=limb(P,along(a,.150),along(a,.295),.041,.039);d=smin(d,limb(P,BIND[f]['o'],along(f,.262),.040,.029),.02);d=smin(d,egg(P,along(f,.075),(.041,.070,.041),np.stack([BIND[f][k] for k in'xyz'])),.03)
     p=into(h,P);return smin(d,griphand(p) if right else openhand(p,-1),.012)
+def tint(m,f,n=3,most=.05):
+    """Colours the mesh with f(places); the faces crossed by a border are cut n x n first, so that the border is a clean line."""
+    c=f(m.v);q=c[m.q];cut=(q.max(1)-q.min(1)).max(1)>most
+    if cut.any():
+        a=np.linspace(0,1,n+1);u,w=[x.ravel() for x in np.meshgrid(a,a)];k=np.stack([(1-u)*(1-w),u*(1-w),u*w,(1-u)*w],1)
+        V_=np.einsum('kc,qcx->qkx',k,m.v[m.q[cut]]);N_=np.einsum('kc,qcx->qkx',k,m.n[m.q[cut]]);N_/=np.maximum(np.linalg.norm(N_,axis=-1,keepdims=True),1e-9)
+        j,i=[x.ravel() for x in np.meshgrid(range(n),range(n),indexing='ij')];r=n+1;s_=np.stack([j*r+i,j*r+i+1,(j+1)*r+i+1,(j+1)*r+i],1)
+        b=len(m.v)+np.arange(cut.sum())*r*r;m.q=np.concatenate([m.q[~cut],(s_[None]+b[:,None,None]).reshape(-1,4)])
+        m.v=np.concatenate([m.v,V_.reshape(-1,3)]).astype(np.float32);m.n=np.concatenate([m.n,N_.reshape(-1,3)]).astype(np.float32);m.uv=np.zeros((len(m.v),2),np.float32);c=f(m.v)
+    m.c=c.astype(np.float32);return m
+def shirt_colour(P):
+    Q=absz(P);t=(Q-along(ARM_R,0))@BIND[ARM_R]['y'];w=np.interp(P[:,1],*np.array(sorted([(a,b) for a,b,c in SHIRT])).T);one=lambda k:np.tile(k,(len(P),1))
+    c=mix(one(BLACK),one(MAG),step(1.31,1.03,P[:,1]));dt=tube(P,SHIRT,.004);ds=limb(Q,along(ARM_R,.0),along(ARM_R,.26),.064,.090);on=ds-dt      # >0 on the trunk
+    line=w-.050-.052*step(1.02,1.36,P[:,1])**1.3;e=np.abs(P[:,2])-line;low=step(1.316,1.310,P[:,1])*step(-.004,.004,on)
+    c=mix(c,one(MAG),step(-.0008,.0008,e)*low);c=mix(c,one(WHITE),step(.0050,.0036,np.abs(e))*low)
+    sl=step(.004,-.004,on);sc=one(MAG);sc=np.where((P[:,2]<0)[:,None],mix(one(BLACK),sc,step(.01,.15,t)),sc);c=mix(c,sc,sl)
+    return mix(c,one(BLACK),step(-.0007,.0007,t-(CUFF-.030))*(on<0))
+def shorts_colour(P):
+    return mix(np.tile(BLACK,(len(P),1)),np.tile(MAG,(len(P),1)),step(.0068,.0054,np.abs(P[:,0]+.012))*(np.abs(P[:,2])>.10))
 def body(h=.004):
     M={};h2=h*1.35
-    m=mesh(shirtf,(-.17,.85,-.42),(.17,1.50,.42),h);P=m.v;Q=absz(P);t=(Q-along(ARM_R,0))@BIND[ARM_R]['y'];w=np.interp(P[:,1],*np.array(sorted([(a,b) for a,b,c in SHIRT])).T)
-    grad=step(1.31,1.03,P[:,1]);c=mix(np.tile(BLACK,(len(P),1)),np.tile(MAG,(len(P),1)),grad)
-    dt=tube(P,SHIRT,.004);ds=limb(Q,along(ARM_R,.0),along(ARM_R,.26),.064,.090);on=ds-dt      # >0 on the trunk
-    line=w-.050-.052*step(1.02,1.36,P[:,1])**1.3;e=np.abs(P[:,2])-line;low=step(1.316,1.310,P[:,1])*step(-.004,.004,on)
-    c=mix(c,np.tile(MAG,(len(P),1)),step(-.002,.002,e)*low);c=mix(c,np.tile(WHITE,(len(P),1)),step(.0056,.0030,np.abs(e))*low)
-    sl=step(.004,-.004,on);sc=np.tile(MAG,(len(P),1));sc=np.where((P[:,2]<0)[:,None],mix(np.tile(BLACK,(len(P),1)),sc,step(.01,.15,t)),sc);c=mix(c,sc,sl)
-    c=np.where((t>CUFF-.030)[:,None]&(on<0)[:,None],BLACK,c);ins=(m.n@V(0,-1,0)>.2)&(P[:,1]<HEM+.055)&(np.linalg.norm(P[:,[0,2]],axis=1)<.0);m.c=c.astype(np.float32);M['shirt']=m
+    M['shirt']=tint(mesh(shirtf,(-.17,.85,-.42),(.17,1.50,.42),h),shirt_colour)
     m=mesh(collarf,(-.11,1.44,-.10),(.11,1.53,.10),h*.8);m.c[:]=BLACK;M['collar']=m
-    m=mesh(shortsf,(-.17,.60,-.24),(.17,1.01,.24),h2);P=m.v;m.c[:]=BLACK;e=np.abs(P[:,0]+.012)<.006;m.c=np.where((e&(np.abs(P[:,2])>.10))[:,None],MAG,m.c);M['shorts']=m
+    m=mesh(shortsf,(-.17,.60,-.24),(.17,1.01,.24),h2);tint(m,shorts_colour);M['shorts']=m
     m=mesh(legf,(-.10,.10,-.19),(.10,.90,.19),h2);m.c[:]=H.skin;M['legs']=m
     m=mesh(sockf,(-.10,.03,-.17),(.08,.27,.17),h2);m.c[:]=WHITE;M['socks']=m
     m=mesh(shoef,(FX-.10,0,-.18),(FX+.25,.17,.18),h);P=m.v;m.c[:]=WHITE;x=P[:,0]-FX;y=P[:,1];lace=(np.abs(np.abs(P[:,2])-FZ)<.024)&(x>.045)&(x<.140)&(y>.128-.75*(x-.058)-.0065)

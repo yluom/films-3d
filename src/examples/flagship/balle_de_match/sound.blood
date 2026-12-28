@@ -606,7 +606,7 @@ priv fn soundtrack(court: Rally, left: Player, right: Player, offset: f32) -> au
     impact(mut d, k, logo, 1.20, 0.0)
     play_tape(mut d.hits, k.slam, logo, Reel { long: 1.0, up: 0.0004, down: 0.6, speed: 0.92, gain: 0.55 })
     play_tape(mut d.works, k.snap, offset + SHINE, Reel { long: 1.5, up: 0.0004, down: 0.6, gain: 1.25 })
-    for i in 0..2u64 { play_tape(mut d.works, k.racket, offset + RACKETS[i] - 0.002, Reel { skip: 0.25 * (1 + 2 * i).to_f64(), long: 0.10, up: 0.0004, down: 0.05, speed: 0.80 + 0.08 * i.to_f64(), pan: 0.1, gain: 0.34 - 0.10 * i.to_f64() }) }
+    for i in 0..1u64 { play_tape(mut d.works, k.racket, offset + RACKETS[i] - 0.002, Reel { skip: 0.25 * (1 + 2 * i).to_f64(), long: 0.10, up: 0.0004, down: 0.05, speed: 0.80 + 0.08 * i.to_f64(), pan: 0.1, gain: 0.34 - 0.10 * i.to_f64() }) }
     play_tape(mut d.works, k.spark, offset + SHINE, Reel { long: 1.45, up: 0.0005, down: 0.3, gain: 0.46 })
     for i in 0..2u64 {
         let g = [1.0f64, 0.35][i]
