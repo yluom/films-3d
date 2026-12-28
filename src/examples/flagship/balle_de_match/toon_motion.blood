@@ -62,6 +62,7 @@ priv fn toon_beside(s: Side, turn: f32, p: bloodshot.V3) -> bloodshot.V3 {
 }
 priv fn toon_shoulder_at(b: Build, chest: bloodshot.Transform3D, stern: bloodshot.V3, e: f32, lift: f32, ahead: f32) -> bloodshot.V3 {
     let away = chest.x.mul(-e)
+    let lift = lift - 13.0 // Relaxed girdle: the shoulders hang well under the collar.
     let c = std.f32.cos(rad(lift))
     stern.add(away.mul(c * std.f32.cos(rad(ahead))).add(chest.y.mul(std.f32.sin(rad(lift)))).add(chest.z.mul(c * std.f32.sin(rad(ahead)))).mul(b.shoulder))
 }

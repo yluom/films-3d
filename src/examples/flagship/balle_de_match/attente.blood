@@ -5,7 +5,7 @@ namespace bloodshot.balle_de_match
 priv const DARK_AT: f32 = 4.1
 /// The close shot ends here and the wide view takes over.
 priv const DARK_OUT: f32 = 8.05
-/// The first panels reach the face.
+/// Clac: the spot finds the face.
 priv const FACE_LIT: f32 = 6.85
 
 /// Hips of the hero while they wait, and of the visitor.
@@ -70,29 +70,23 @@ priv fn hero_shot(shot: f32, t: f32) -> bloodshot.Camera3D {
     bloodshot.Camera3D.photograph(eye.add(hand), aim, aim.sub(eye).length() - 0.05, 0.024, 0.034 - 0.0065 * ease((t - 5.9) / 0.9), 3.2)
 }
 
-/// Dusk on the hero, then the first panels. For the close shot only.
+/// The hall is off: a thin cold edge on the hero, then one hard spot on his head. For the close shot only.
 priv fn hero_lights(mut s: bloodshot.Scene3D, card: bloodshot.MeshId, t: f32) {
     if t < DARK_AT || t >= DARK_OUT { return }
-    let chest = v(WAIT_HIPS.x, FLOOR + 1.05, WAIT_HIPS.z)
-    // Cold rims from the windows behind, on both sides.
-    s.spot(card, bloodshot.Spot3D { center: v(-4.9, FLOOR + 2.7, -2.4), aim: chest, width: 0.9, height: 1.6, inner_deg: 34.0, outer_deg: 56.0, scatter: 0.0 }.irradiance_at_aim(v(0.42, 0.70, 1.15).mul(3.4)))
-    s.spot(card, bloodshot.Spot3D { center: v(-4.5, FLOOR + 2.2, 2.0), aim: chest, width: 0.7, height: 1.4, inner_deg: 34.0, outer_deg: 56.0, scatter: 0.0 }.irradiance_at_aim(v(0.34, 0.60, 1.10).mul(2.4)))
-    // A breath of fill, so that kit and face read.
-    s.spot(card, bloodshot.Spot3D { center: v(-0.9, FLOOR + 1.9, 2.0), aim: chest, width: 1.4, height: 1.6, inner_deg: 40.0, outer_deg: 64.0, scatter: 0.0 }.irradiance_at_aim(v(0.60, 0.74, 1.0).mul(2.1)))
-    s.spot(card, bloodshot.Spot3D { center: v(-0.8, FLOOR + 2.4, -1.9), aim: chest, width: 1.2, height: 1.2, inner_deg: 40.0, outer_deg: 64.0, scatter: 0.0 }.irradiance_at_aim(v(0.40, 0.62, 1.0).mul(0.8)))
-    // The arches and the end wall behind, as shapes.
-    for x in [-19.35f32, -12.90, -6.45] {
-        for e in [-1.0f32, 1.0] {
-            s.spot(card, bloodshot.Spot3D { center: v(x + 0.5, FLOOR + 0.25, e * 10.3), aim: v(x, FLOOR + 7.0, e * 9.6), width: 0.5, height: 0.3, inner_deg: 14.0, outer_deg: 36.0, scatter: 0.0 }.irradiance_at_aim(v(0.20, 0.44, 1.0).mul(1.3)))
-        }
-    }
-    s.spot(card, bloodshot.Spot3D { center: v(-13.5, FLOOR + 5.6, 0.0), aim: v(-22.5, FLOOR + 3.2, 0.0), width: 3.0, height: 0.8, inner_deg: 40.0, outer_deg: 66.0, scatter: 0.0 }.irradiance_at_aim(v(0.16, 0.36, 0.85).mul(0.55)))
-    // The show finds him: an ice-blue beam in the face, club magenta from behind, both seen in the haze.
-    let on = ease((t - FACE_LIT) / 0.15)
-    if on > 0.0 {
-        let face = v(WAIT_HIPS.x, FLOOR + 1.62, WAIT_HIPS.z)
-        s.spot(card, bloodshot.Spot3D { center: v(-0.2, FLOOR + 4.7, -3.0), aim: face, width: 0.9, height: 0.9, inner_deg: 18.0, outer_deg: 34.0, scatter: 0.05 }.irradiance_at_aim(v(0.34, 0.74, 1.50).mul(4.6 * on)))
-        s.spot(card, bloodshot.Spot3D { center: v(-7.2, FLOOR + 4.6, 2.6), aim: face, width: 0.6, height: 0.6, inner_deg: 14.0, outer_deg: 28.0, scatter: 0.35 }.irradiance_at_aim(v(1.20, 0.05, 0.80).mul(8.0 * on)))
-        s.spot(card, bloodshot.Spot3D { center: v(-7.6, FLOOR + 5.0, -3.4), aim: face, width: 0.6, height: 0.6, inner_deg: 12.0, outer_deg: 26.0, scatter: 0.35 }.irradiance_at_aim(v(0.16, 0.42, 1.60).mul(20.0 * on)))
-    }
+    let chest = v(WAIT_HIPS.x, FLOOR + 1.50, WAIT_HIPS.z)
+    let feet = v(WAIT_HIPS.x, FLOOR + 0.42, WAIT_HIPS.z)
+    // Two edges from behind. The low lamps graze the floor and leave it black.
+    s.project(card, bloodshot.Spot3D { center: v(-4.3, FLOOR + 1.9, -2.6), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(3.2)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.7, FLOOR + 1.7, 1.2), aim: chest, width: 0.3, height: 1.0, inner_deg: 10.0, outer_deg: 18.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(2.2)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.2, FLOOR + 0.16, -2.6), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(1.3)))
+    s.project(card, bloodshot.Spot3D { center: v(-4.6, FLOOR + 0.16, 1.0), aim: feet, width: 0.3, height: 0.2, inner_deg: 2.0, outer_deg: 20.0, scatter: 0.0 }.irradiance_at_aim(v(0.30, 0.58, 1.10).mul(0.9)))
+    // Clac. The whole light is there in one picture, a little too strong for a tenth of a second.
+    if t < FACE_LIT { return }
+    let on = 1.0 + 0.7 * std.f32.exp(-(t - FACE_LIT) / 0.06)
+    let face = v(WAIT_HIPS.x, FLOOR + 1.62, WAIT_HIPS.z)
+    s.spot(card, bloodshot.Spot3D { center: face.add(v(1.25, 1.35, 0.60)), aim: face, width: 0.30, height: 0.30, inner_deg: 11.0, outer_deg: 17.0, scatter: 0.0 }.irradiance_at_aim(v(1.0, 0.93, 0.82).mul(7.6 * on)))
+    // What the bright shirt and floor give back: it opens the eyes and the chin.
+    s.spot(card, bloodshot.Spot3D { center: face.add(v(1.1, -0.15, -0.55)), aim: face, width: 0.9, height: 0.7, inner_deg: 12.0, outer_deg: 24.0, scatter: 0.0 }.irradiance_at_aim(v(1.0, 0.90, 0.82).mul(2.4 * on)))
+    // The cone in the haze, straight above him.
+    s.project(card, bloodshot.Spot3D { center: face.add(v(-0.60, 1.9, -0.10)), aim: face.add(v(-0.45, -0.6, -0.10)), width: 0.03, height: 0.03, inner_deg: 6.2, outer_deg: 7.0, scatter: 30.0 }.irradiance_at_aim(v(0.86, 0.95, 1.0).mul(12.0 * on)))
 }

@@ -482,7 +482,7 @@ priv fn spectator(k: Crowd, mut s: bloodshot.Scene3D, spot: bloodshot.V3, face_t
     let flags = gift == 2u32 && !kid
     let foams = gift == 5u32
     let shawl = gift == 7u32 && !kid && who != 6
-    let phone = f.phones > 0.0 && !flags && !foams && q[6] < 0.34
+    let phone = f.phones > 0.0 && !flags && !foams && q[6] < 0.14
     if gift % 3u32 == 1u32 { s.instance(k.scarf, bloodshot.Transform3D { origin: m.point(neck_of(sits).add(v(0.0, -0.03, 0.0))), ..m }, cloth) }
     let hands = [v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.0)]
     // One in four claps now and then.
@@ -512,7 +512,7 @@ priv fn spectator(k: Crowd, mut s: bloodshot.Scene3D, spot: bloodshot.V3, face_t
         }
         if e == 1 && foams { s.instance(k.foam, bloodshot.Transform3D { origin: hands[e], ..pose }, cloth) }
         if e == 1 && phone {
-            s.instance(k.card, bloodshot.Transform3D { origin: hands[e].add(root.y.mul(0.09)).add(root.z.mul(0.03)), x: root.x.mul(0.055), y: root.y.mul(0.055), z: root.z }, bloodshot.Material3D { emission: v(0.80, 0.92, 1.0).mul(14.0 * f.phones), ..paint(20u8, 20u8, 22u8, 0.4) })
+            s.instance(k.card, bloodshot.Transform3D { origin: hands[e].add(root.y.mul(0.09)).add(root.z.mul(0.03)), x: root.x.mul(0.055), y: root.y.mul(0.055), z: root.z }, bloodshot.Material3D { emission: v(0.80, 0.92, 1.0).mul(22.0 * f.phones), ..paint(20u8, 20u8, 22u8, 0.4) })
         }
     }
     if shawl && up > 0.6 {
@@ -529,9 +529,8 @@ priv fn fever(l: LedState) -> Fever {
     if l.gala > 0.0 {
         let d = l.film - BIG_HIT
         if d < -0.005 {
-            // The light comes down the hall: they look at it.
-            let seen = ramp(ARCH_AT, BIG_HIT - 0.3, l.film)
-            return Fever { t, joy: -1.0, gaze: at(16.0 - 26.0 * seen, 6.5, 0.0), glow: v(0.10, 0.13, 0.34).mul((0.35 + 0.9 * seen) * hush(l.film)), phones: ramp(8.10, 8.50, l.film) }
+            // The hall is off: a few phones, and shapes.
+            return Fever { t, joy: -1.0, gaze: at(-2.6, 1.4, 0.0), glow: v(0.10, 0.13, 0.34).mul(0.012), phones: 1.0 }
         }
         let pulse = 0.5 + 0.5 * std.f32.cos(std.f32.TAU * d / 0.62)
         let hue = v(0.20, 0.34, 0.60).lerp(v(0.60, 0.22, 0.46), blush(l.film) * (0.55 + 0.45 * pulse))

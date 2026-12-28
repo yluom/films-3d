@@ -12,15 +12,16 @@ pub const CUT_TABLE: f32 = 10.6
 pub const CUT_SHOW: f32 = 12.9
 /// The club tables make way for the match court in the dark, once the last lamp is out.
 priv const SWAP: f32 = 4.1
-/// The show runs down the hall, one arch at a time from the far end, first at `ARCH_AT`, then every `ARCH_STEP`.
-pub const ARCH_AT: f32 = 8.20
-pub const ARCH_STEP: f32 = 0.22
-/// Fan, court light, screen and neon all at once.
-pub const BIG_HIT: f32 = 9.50
+/// Black, then everything at once: panels, fan, court light, screen and neon.
+pub const BIG_HIT: f32 = 8.80
+/// The beat of the opening number: it falls again on `SIDES_AT` and on the cut to the table.
+pub const BEAT: f32 = 0.60
 /// The magenta side trusses take over from the beam pairs of the arches.
-pub const SIDES_AT: f32 = 9.85
+pub const SIDES_AT: f32 = 9.40
 /// One last breath of the whole rig in the flight.
 pub const LAST_ACCENT: f32 = 13.90
+/// What is left of the evening in the windows while the hall is off.
+pub const BLACKOUT: f32 = 0.05
 /// Clock of the camera push only.
 pub const IGNITE: f32 = 9.90
 
@@ -29,18 +30,12 @@ pub enum CueKind { LampOff, Relay, PanelOn, Whoosh, Impact }
 /// One sound to place, in prologue seconds. `pan` runs from -1 to 1.
 @derive(Copy)
 pub struct Cue { pub t: f32, pub kind: CueKind, pub pan: f32 }
-/// Lamps die from the far end, then the arches catch from the far end, the big hit, the cut to the flight, the last accent.
-pub const CUES: [Cue; 18] = [
+/// Lamps die from the far end, the big hit, the cut to the table, the last accent.
+pub const CUES: [Cue; 10] = [
     Cue { t: 2.85, kind: .LampOff, pan: 0.10 }, Cue { t: 3.03, kind: .LampOff, pan: -0.10 }, Cue { t: 3.21, kind: .LampOff, pan: 0.15 }
     Cue { t: 3.39, kind: .LampOff, pan: -0.15 }, Cue { t: 3.57, kind: .LampOff, pan: 0.20 }, Cue { t: 3.75, kind: .LampOff, pan: -0.25 }
     Cue { t: 3.93, kind: .LampOff, pan: 0.30 }
-    Cue { t: 8.05, kind: .Relay, pan: 0.0 }
-    // `ARCH_AT + i * ARCH_STEP`, far end first.
-    Cue { t: 8.20, kind: .PanelOn, pan: 0.0 }, Cue { t: 8.42, kind: .PanelOn, pan: -0.05 }, Cue { t: 8.64, kind: .PanelOn, pan: 0.10 }
-    Cue { t: 8.86, kind: .PanelOn, pan: -0.15 }, Cue { t: 9.08, kind: .PanelOn, pan: 0.25 }, Cue { t: 9.30, kind: .PanelOn, pan: -0.35 }
-    Cue { t: 9.25, kind: .Whoosh, pan: 0.0 }
-    // `BIG_HIT`, the cut to the flight, `LAST_ACCENT`.
-    Cue { t: 9.50, kind: .Impact, pan: 0.0 }, Cue { t: 10.60, kind: .Impact, pan: -0.2 }, Cue { t: 11.60, kind: .Impact, pan: 0.0 }
+    Cue { t: 8.80, kind: .Impact, pan: 0.0 }, Cue { t: 10.60, kind: .Impact, pan: -0.2 }, Cue { t: 13.90, kind: .Impact, pan: 0.0 }
 ]
 
 pub struct Chantier {
@@ -298,18 +293,15 @@ pub fn prologue_leds(t: f32) -> LedState {
     let hit = ramp(BIG_HIT - 0.02, BIG_HIT, t)
     let arch = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0]
     for i in 0..6 {
-        let at_s = ARCH_AT + ARCH_STEP * (5 - i).to_f32()
-        arch[i] = ramp(at_s, at_s + 0.10, t) * (1.0 + 1.6 * strike(t, at_s + 0.06, 0.16)) * hush(t) * (1.0 + 0.9 * gala * hit)
+        arch[i] = hit * (1.0 + 0.9 * gala) * (1.0 + 0.8 * strike(t, BIG_HIT, 0.20))
     }
     let court = ramp(BIG_HIT - 0.02, BIG_HIT + 0.10, t)
-    // Court and public come up with the arches; the hit does the rest.
-    let dawn = ramp(ARCH_AT - 0.05, BIG_HIT - 0.15, t)
     LedState {
-        show: 1.0, sweep, dressed: true, crowd: 0.25 + 0.75 * dawn, arch, pairs: 1.0 - ramp(BIG_HIT, SIDES_AT, t), night: if t < CUT_TABLE { (34.0 - 16.0 * ramp(8.6, BIG_HIT, t)) * hush(t) * (1.0 - 0.85 * hit) } else { 1.0 }, gala, film: t, flash: gala * burst(t), flight: t >= CUT_SHOW
+        show: 1.0, sweep, dressed: true, crowd: 0.25 + 0.75 * hit, arch, pairs: hit * (1.0 - ramp(BIG_HIT, SIDES_AT, t)), night: if t < CUT_TABLE { 0.20 + 2.5 * hit } else { 1.0 }, gala, film: t, flash: gala * burst(t), flight: t >= CUT_SHOW
         // In the flight the lens is on the near side: the keys stand there too, and their pools fall behind the table.
         key_side: if t >= CUT_SHOW { 1.0 } else { -1.0 }
         fan: ramp(BIG_HIT - 0.02, BIG_HIT + 0.12, t), heads: ramp(BIG_HIT - 0.02, BIG_HIT + 0.12, t), sides: ramp(SIDES_AT, SIDES_AT + 0.35, t), screen: ramp(BIG_HIT - 0.02, BIG_HIT + 0.08, t)
-        key: (0.10 + 0.50 * dawn) * hush(t) + 0.40 * court, accent: (if t < CUT_TABLE { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_TABLE { 1.0 + 0.7 * court } else { 1.0 }
+        key: hit * (0.60 + 0.40 * court), accent: (if t < CUT_TABLE { 2.4 } else { 1.0 }) * breath(t, BIG_HIT) + breath(t, LAST_ACCENT), near: if t < CUT_TABLE { 1.0 + 0.7 * court } else { 1.0 }
         // The flight ends inside the blue beam, with the visitor behind it: the beam goes down on the way there.
         veil: 1.0 - 0.92 * ramp(13.633, 14.3, t)
     }
@@ -336,7 +328,7 @@ pub fn prologue_mood(t: f32) -> Mood {
     let bays = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     if t < 5.0 { for i in 0..7 { let l = hps_level(i, t); bays[i] = if l < 0.002 { 0.0 } else { l } } }
     let court = if t < CUT_LED { 0.35 * (1.0 - ramp(2.7, 3.6, t)) } else { 0.0 }
-    Mood { day: 0.0, hps: 1.0, bays, court, glow: if t < CUT_BACK { 0.0 } else { (0.10 + 0.40 * ramp(CUT_BACK, 9.3, t)) * hush(t) + 0.50 * ramp(BIG_HIT, BIG_HIT + 0.25, t) + if t >= CUT_TABLE && t < CUT_SHOW { 0.55 * strike(t, CUT_TABLE, 0.25) + 0.20 * std.f32.sin(4.2 * (t - CUT_TABLE)) } else { 0.0 } }, dusk: blue_hour(t), club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
+    Mood { day: 0.0, hps: 1.0, bays, court, glow: if t < BIG_HIT - 0.005 { 0.0 } else { 0.50 + 0.50 * ramp(BIG_HIT, BIG_HIT + 0.25, t) + if t >= CUT_TABLE && t < CUT_SHOW { 0.55 * strike(t, CUT_TABLE, 0.25) + 0.20 * std.f32.sin(4.2 * (t - CUT_TABLE)) } else { 0.0 } }, dusk: if t >= CUT_BACK && t < BIG_HIT - 0.005 { 6.0 * BLACKOUT } else { blue_hour(t) }, club: t < SWAP, works: t < CUT_HPS, stands: t >= CUT_BACK }
 }
 /// Hall lights of the match in the show look: no sodium, only a trace of dusk in the high windows.
 pub fn match_mood() -> Mood { Mood { day: 0.0, hps: 0.0, court: 0.0, glow: 1.0, dusk: 0.45, stands: true } }

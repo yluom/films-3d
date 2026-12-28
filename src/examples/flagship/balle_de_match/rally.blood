@@ -17,8 +17,8 @@ priv const UP: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.0, z: 0.0 }
 // to carry the ball), slow again once there is air between them.
 @derive(Copy)
 priv struct Pace { t: f32, speed: f32 }
-priv const PACES: u64 = 41
-priv fn paces() -> [Pace; 41] {
+priv const PACES: u64 = 45
+priv fn paces() -> [Pace; 45] {
     [
         Pace { t: 0.0000, speed: 0.73150 }, Pace { t: 1.2000, speed: 0.73150 }, Pace { t: 1.5000, speed: 1.00000 }, Pace { t: 2.5000, speed: 1.00000 }
         Pace { t: 2.6000, speed: 0.25000 }, Pace { t: 2.6650, speed: 0.19000 }, Pace { t: 2.7200, speed: 0.19000 }, Pace { t: 2.8800, speed: 0.62000 }
@@ -29,8 +29,10 @@ priv fn paces() -> [Pace; 41] {
         Pace { t: 6.8050, speed: 0.27000 }, Pace { t: 6.8750, speed: 0.27000 }, Pace { t: 6.9000, speed: 0.07000 }, Pace { t: 6.9700, speed: 0.07000 }
         Pace { t: 7.0200, speed: 0.66200 }, Pace { t: 7.5300, speed: 0.66200 }, Pace { t: 7.6000, speed: 0.31006 }, Pace { t: 7.7000, speed: 0.31006 }
         Pace { t: 7.8334, speed: 0.27000 }, Pace { t: 7.8750, speed: 0.38000 }, Pace { t: 7.9050, speed: 0.38000 }, Pace { t: 7.9250, speed: 0.06000 }
-        Pace { t: 7.9500, speed: 0.03478 }, Pace { t: 9.1500, speed: 0.03478 }, Pace { t: 9.2000, speed: 0.30440 }, Pace { t: 9.5000, speed: 0.30440 }
-        Pace { t: 9.7000, speed: 1.00000 }
+        Pace { t: 7.9500, speed: 0.03478 }, Pace { t: 9.1500, speed: 0.03478 }, Pace { t: 9.2000, speed: 0.62000 }, Pace { t: 9.3600, speed: 0.62000 }
+        // The winner hangs over the table, lands at 9.63, and is gone.
+        Pace { t: 9.4600, speed: 0.10000 }, Pace { t: 9.6400, speed: 0.10000 }, Pace { t: 9.7000, speed: 0.55000 }, Pace { t: 9.9500, speed: 0.55000 }
+        Pace { t: 10.1000, speed: 1.00000 }
     ]
 }
 priv fn world(t: f32) -> f32 {
@@ -132,6 +134,8 @@ priv fn play() -> Rally {
             if b.u.y < 0.0 && ((over && b.p.y < DRAWN && b.p.y > -0.05) || b.p.y < FLOOR + DRAWN) {
                 if over { events.push(Event { w: w + DT * (i + 1).to_f32(), p: b.p, by: 0u8, stroke: leg.stroke, speed: b.u.length() }) }
                 b = bounce(b, if over { 0.0 } else { FLOOR })
+                // Cartoon physics: the winner leaves the table faster than it came.
+                if over && leg.next_s > 4.0 { b = Flight { p: b.p, u: v(1.35 * b.u.x, b.u.y, 1.35 * b.u.z), s: b.s } }
             }
             // The cloth of the barrier behind the visitor stops the winner.
             if b.p.x > FENCE_X - DRAWN && b.u.x > 0.0 && b.p.y < FLOOR + 0.70 { b = Flight { p: v(FENCE_X - DRAWN, b.p.y, b.p.z), u: v(-0.22 * b.u.x, 0.5 * b.u.y, 0.5 * b.u.z), s: b.s.mul(0.2) } }

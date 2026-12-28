@@ -24,7 +24,7 @@ pub struct Props {
     pub wood_map: bloodshot.Map3D, pub ply_map: bloodshot.Map3D, pub tape_map: bloodshot.Map3D, pub pore_map: bloodshot.Map3D
     pub red_map: bloodshot.Map3D, pub black_map: bloodshot.Map3D, pub sheet_rough: bloodshot.Map3D, pub sheet_relief: bloodshot.Map3D
     pub grip_map: bloodshot.Map3D, pub grip_relief: bloodshot.Map3D, pub badge_map: bloodshot.Map3D
-    pub ball_map: bloodshot.Map3D, pub ball_plain: bloodshot.Map3D, pub ball_rough: bloodshot.Map3D, pub ball_relief: bloodshot.Map3D
+    pub ball_map: bloodshot.Map3D, pub ball_fast: bloodshot.Map3D, pub ball_plain: bloodshot.Map3D, pub ball_rough: bloodshot.Map3D, pub ball_relief: bloodshot.Map3D
 }
 
 /// A repeatable number in 0..1 from two indices.
@@ -592,9 +592,55 @@ pub fn make_props(mut g: bloodshot.Geometry3D) -> Props needs { bloodshot.Host }
         pore_map: pores.upload_srgb(mut g)?, red_map: red.upload_srgb(mut g)?, black_map: black.upload_srgb(mut g)?
         sheet_rough: rough.upload_linear(mut g)?, sheet_relief: relief.to_slope(1.0, .Repeat).upload_normal16(mut g)?
         grip_map: grip.upload_srgb(mut g)?, grip_relief: grip_relief.to_slope(1.0, .Repeat).upload_normal16(mut g)?, badge_map: badge.upload_srgb(mut g)?
-        ball_map: shell.upload_srgb(mut g)?, ball_plain: plain.upload_srgb(mut g)?, ball_rough: ball_rough.upload_linear(mut g)?
+        ball_map: shell.upload_srgb(mut g)?, ball_fast: fast_print(shell, magenta).upload_srgb(mut g)?, ball_plain: plain.upload_srgb(mut g)?, ball_rough: ball_rough.upload_linear(mut g)?
         ball_relief: ball_relief.to_slope(0.8, .Repeat).upload_normal16(mut g)?
     }
+}
+
+/// The print of the ball that spins in the slow close-up, about the axis of `rolling` (comete.blood): the club mark, nine
+/// ghosts of it on the way it came, and streaks around, all drawn.
+priv fn fast_print(shell: bloodshot.Color2D, magenta: bloodshot.V3) -> bloodshot.Color2D {
+    let (w, h) = (1536u32, 768u32)
+    let turn = bloodshot.Transform3D {}.yaw(1.32)
+    let far = bloodshot.v3(0.0, 0.10, -0.995).unit()
+    let axis = bloodshot.v3(far.dot(turn.x), far.dot(turn.y), far.dot(turn.z))
+    let e1 = bloodshot.v3(0.0, 1.0, 0.0).sub(axis.mul(axis.y)).unit()
+    let e2 = axis.cross(e1)
+    let white = bloodshot.v3(0.95, 0.94, 0.93)
+    let ice = bloodshot.V3.srgb(70u8, 190u8, 250u8)
+    let out = bloodshot.Color2D.fill(w, h, ink(white))
+    for y in 0u32..h {
+        let b = std.f32.PI * (0.5 - (y.to_f32() + 0.5) / h.to_f32())
+        for x in 0u32..w {
+            let a = std.f32.TAU * (x.to_f32() + 0.5) / w.to_f32()
+            let d = bloodshot.v3(std.f32.cos(b) * std.f32.sin(a), std.f32.sin(b), std.f32.cos(b) * std.f32.cos(a))
+            let (p, q, z) = (d.dot(e1), d.dot(e2), d.dot(axis))
+            let c = white
+            // Streaks: each a band around the axis, thick at its head, thin behind it.
+            let off = std.f32.sqrt(p * p + q * q)
+            let round = std.f32.atan2(q, p) / std.f32.TAU
+            for i in 0..8u64 {
+                let lag = [0.02f32, 0.40, 0.72, 0.22, 0.56, 0.88, 0.10, 0.62][i] - round
+                lag -= std.f32.floor(lag)
+                let long = [0.42f32, 0.36, 0.40, 0.34, 0.38, 0.30, 0.44, 0.40][i]
+                if lag > long { continue }
+                let half = [0.050f32, 0.040, 0.050, 0.042, 0.046, 0.042, 0.030, 0.030][i] * std.f32.sqrt(1.0 - lag / long)
+                let k = 1.0 - step_up(half - 0.006, half + 0.006, std.f32.abs(off - [0.93f32, 0.93, 0.93, 0.80, 0.80, 0.80, 0.66, 0.66][i]))
+                c = c.lerp([magenta, ice, magenta, ice, magenta, ice, magenta, ice][i], k)
+            }
+            for i in 0..10u64 {
+                // The place that comes to the mark after `g`.
+                let g = 0.20 * (9 - i).to_f32()
+                let (cs, sn) = (std.f32.cos(g), std.f32.sin(g))
+                let m = e1.mul(p * cs - q * sn).add(e2.mul(p * sn + q * cs)).add(axis.mul(z))
+                let s = shell.sample(std.f32.atan2(m.x, m.z) / std.f32.TAU + 1.0, 0.5 - std.f32.asin(std.f32.clamp(m.y, -1.0, 1.0)) / std.f32.PI, .Repeat, .Bilinear)
+                let k = ui.clamp01((s.r - s.g - 0.08) / 0.35)
+                c = c.lerp(magenta.lerp(white, if i == 9 { 0.0 } else { 0.80 - 0.052 * i.to_f32() }), k)
+            }
+            out.set(x, y, ink(c))
+        }
+    }
+    out
 }
 
 // ---- Placing ----
@@ -696,11 +742,12 @@ pub fn ball(p: Props, k: Spin, mut s: bloodshot.Scene3D, w0: f32, w1: f32, open:
     let b = if fast { bloodshot.Transform3D { origin: close, ..a } } else { ball_pose(k, w1, close) }
     ball_as(p, mut s, a, b, fast)
 }
-/// The ball between two poses that are close together, and may be longer one way than the other.
-pub fn ball_bent(p: Props, mut s: bloodshot.Scene3D, a: bloodshot.Transform3D, b: bloodshot.Transform3D) {
+/// The ball between two poses that are close together, and may be longer one way than the other. `fast` has the drawn
+/// spin, `shine` is its own light.
+pub fn ball_bent(p: Props, mut s: bloodshot.Scene3D, fast: bool, shine: f32, a: bloodshot.Transform3D, b: bloodshot.Transform3D) {
     s.moving_instance(p.ball, a, b, bloodshot.Material3D {
-        albedo: bloodshot.v3(0.86, 0.86, 0.86), albedo_map: p.ball_map, roughness: 0.36, clearcoat: 0.35, coat_roughness: 0.14, base_ior: 1.5
-        emission: bloodshot.v3(0.10, 0.10, 0.11), emissive_map: p.ball_map
+        albedo: bloodshot.v3(0.86, 0.86, 0.86), albedo_map: if fast { p.ball_fast } else { p.ball_map }, roughness: 0.36, clearcoat: 0.35, coat_roughness: 0.14, base_ior: 1.5
+        emission: bloodshot.v3(shine, shine, 1.1 * shine), emissive_map: if fast { p.ball_fast } else { p.ball_map }
     })
 }
 /// The ball between two poses; `plain` leaves the print out.

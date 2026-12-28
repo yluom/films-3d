@@ -100,7 +100,7 @@ priv const CUT_SPIN: f32 = 5.62
 priv const CUT_COUNTER: f32 = 6.325
 /// Their loop has gone: a turning view from the roof.
 priv const CUT_ROOF: f32 = 6.98
-priv const CUT_WINNER: f32 = 7.50
+priv const CUT_WINNER: f32 = 7.30
 /// The ball alone, close, almost stopped, with its light.
 priv const CUT_COMET: f32 = 7.95
 /// The ball that nobody will reach: low behind the visitor, it comes past him and past the camera.
@@ -160,8 +160,8 @@ priv fn match_shot(p: Flightpath, shot: f32, t: f32) -> bloodshot.Camera3D {
     }
     if shot >= CUT_WIDE && shot < CUT_JOY {
         let u = (t - CUT_WIDE) / (CUT_JOY - CUT_WIDE)
-        let eye = v(4.03, 0.20, -1.51).lerp(v(3.93, 0.17, -1.50), u)
-        let aim = v(1.2, 0.10, -0.30)
+        let eye = v(3.98, 0.96, -1.48).lerp(v(3.72, 0.84, -1.45), u)
+        let aim = v(1.2, 0.02, -0.30)
         return lens(eye.add(hand), aim, v(2.4, 0.2, -0.3), 24.0, 5.6, -2.0)
     }
     if shot >= CUT_JOY && shot < CUT_LOGO {
@@ -218,7 +218,7 @@ priv fn phone(c: bloodshot.Camera3D, clock: f32) -> bloodshot.Camera3D {
     if t < CUT_WINNER { return portrait_lens(c, 1.94, 0.0, 0.0) }
     if t < CUT_COMET { return portrait_lens(c, 1.95, -0.16, -0.12) }
     if t < CUT_WIDE { return portrait_lens(c, 1.21, 0.125, 0.0) }
-    if t < CUT_JOY { return portrait_lens(c, 1.84, 0.0, 0.0) }
+    if t < CUT_JOY { return portrait_lens(c, 1.66, 0.0, 0.0) }
     if t < CUT_LOGO { return portrait_lens(c, 1.70 + 0.47 * ease((t - CUT_JOY) / 1.4), -0.015, -0.035) }
     return portrait_lens(c, 1.58, 0.0, -0.02)
 }

@@ -3,9 +3,11 @@
 namespace bloodshot.salle_stj
 
 priv const LED_BAYS: u64 = 7
+/// Two panels in a row a bay, one on each side of its middle.
+priv const LED_COLS: u64 = 14
 priv const LED_ROWS: [f32; 4] = [-5.6, -1.9, 1.9, 5.6]
-priv const LED_L: f32 = 1.20
-priv const LED_W: f32 = 0.30
+priv const LED_L: f32 = 2.40
+priv const LED_W: f32 = 0.66
 priv const MAGENTA: bloodshot.V3 = bloodshot.V3 { x: 0.655, y: 0.0070, z: 0.191 } // #D41479, linear.
 
 pub struct Leds {
@@ -67,9 +69,26 @@ pub struct LedState {
 
 /// Height of a row above the floor: just under the rafters.
 priv fn led_high(z: f32) -> f32 { if std.f32.abs(z) > 4.0 { 7.35 } else { 7.95 } }
-priv fn led_at(bay: u64, row: u64) -> bloodshot.V3 {
+priv fn led_at(col: u64, row: u64) -> bloodshot.V3 {
     let z = LED_ROWS[row]
-    at(-HALF + BAY * (bay.to_f32() + 0.5), led_high(z), z)
+    at(-HALF + 0.5 * BAY * (col.to_f32() + 0.5), led_high(z), z)
+}
+/// The panels in the opening number: all white on the hit, brighter for an instant, then white crests that run out from the middle of the
+/// ceiling on the beat, over a board of magenta and ice that swaps its colours.
+priv fn panel_show(l: LedState, col: u64, row: u64) -> bloodshot.V3 {
+    let d = l.film - BIG_HIT
+    if d < -0.005 { return v(0.0, 0.0, 0.0) }
+    let white = v(0.90, 0.97, 1.0)
+    let x = 0.5 * (col.to_f32() - 6.5)
+    let z = row.to_f32() - 1.5
+    let far = std.f32.sqrt(x * x + z * z)
+    let c = 0.5 + 0.5 * std.f32.cos(std.f32.TAU * (d / BEAT - 0.24 * far))
+    let crest = c * c * c
+    let turn = (d / BEAT + 0.02).to_u64()
+    let hue = if (col + row + turn) % 2 == 0 { v(1.0, 0.03, 0.42) } else { v(0.06, 0.46, 1.0) }
+    // White holds for one beat, and comes back for the last accent.
+    let pure = std.f32.max(1.0 - ramp(0.70 * BEAT, 1.25 * BEAT, d), strike(l.film, LAST_ACCENT, 0.35))
+    hue.mul(1.5).add(white.mul(5.5 * crest)).lerp(white.mul(6.0), pure).add(white.mul(16.0 * strike(l.film, BIG_HIT, 0.10) + 8.0 * strike(l.film, LAST_ACCENT, 0.12)))
 }
 
 /// Build the fixtures. Call once, next to `hall`.
@@ -78,9 +97,9 @@ pub fn leds(mut g: bloodshot.Geometry3D) -> Leds needs { std.sys.Fs } {
     let wires = bloodshot.Mesh3D {}
     let sheet = bloodshot.Mesh3D {}
     let up = v(0.0, 1.0, 0.0)
-    for bay in 0..LED_BAYS {
+    for col in 0..LED_COLS {
         for row in 0..4 {
-            let c = led_at(bay, row)
+            let c = led_at(col, row)
             let hl = 0.5 * LED_L
             let hw = 0.5 * LED_W
             // Rim, back plate and driver box; the diffuser sits 4 mm inside.
@@ -117,17 +136,17 @@ pub fn place_leds(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
         let on = l.white * bay_on(bay, l.wave)
         // What the eye sees: the diffusers themselves.
         let ice = v(0.94, 0.99, 1.0).mul(34.0 * on)
-        for row in 0..4 {
+        for col in 2 * bay..2 * bay + 2 { for row in 0..4 {
             // On a match night the panels are pixels of the show: a dim chase, deep blue inside and magenta outside.
             let outer = row == 0 || row == 3
-            let level = (if outer { chase(6.0 - bay.to_f32(), l.sweep) } else { chase(bay.to_f32(), l.sweep) }) * (1.0 + 2.5 * run(l, bay.to_f32()) + 6.0 * l.flash)
-            let glow = ice.add((if outer { MAGENTA.mul(2.2) } else { BLUE.mul(1.8) }).mul(l.show * level * l.arch[std.num.min(bay, ARCHES - 1)] * (1.0 + 0.4 * l.accent)))
-            s.instance(k.card, bloodshot.Transform3D { origin: led_at(bay, row), x: v(0.0, 0.0, LED_W), y: v(-LED_L, 0.0, 0.0), z: v(0.0, -1.0, 0.0) },
+            let level = (if outer { chase(6.0 - bay.to_f32(), l.sweep) } else { chase(bay.to_f32(), l.sweep) }) 
+            let glow = if l.gala > 0.0 { panel_show(l, col, row).mul(l.show) } else { ice.add((if outer { MAGENTA.mul(2.2) } else { BLUE.mul(1.8) }).mul(l.show * level * l.arch[std.num.min(bay, ARCHES - 1)] * (1.0 + 0.4 * l.accent))) }
+            s.instance(k.card, bloodshot.Transform3D { origin: led_at(col, row), x: v(0.0, 0.0, LED_W), y: v(-LED_L, 0.0, 0.0), z: v(0.0, -1.0, 0.0) },
                 bloodshot.Material3D { emission: glow, ..paint(214u8, 218u8, 222u8, 0.5) })
-        }
+        } }
         // What lights the hall: one wide camera-hidden strip a bay. Thirty-two small lights would be sampled too
         // rarely and the outlier filter would eat their light.
-        let wash = v(0.94, 0.99, 1.0).mul(17.0 * on)
+        let wash = v(0.94, 0.99, 1.0).mul(8.5 * (on + if l.gala > 0.0 { 0.30 * strike(l.film, BIG_HIT, 0.40) + 0.12 * strike(l.film, LAST_ACCENT, 0.30) } else { 0.0 }))
         if wash.x > 0.001 {
             let c = at(-HALF + BAY * (bay.to_f32() + 0.5), 6.0, 0.0)
             s.studio_light_onesided(k.card, c, v(0.0, 0.0, 11.5), v(-LED_L, 0.0, 0.0), wash)
@@ -466,7 +485,7 @@ priv fn dress_hall(k: Leds, mut s: bloodshot.Scene3D, l: LedState) {
     let r = k.rig
     s.instance(r.mat, still, bloodshot.Material3D { emission: v(0.0045, 0.0030, 0.0120).mul(l.show * hush_of(l)), emissive_map: k.blank, ..paint(34u8, 28u8, 58u8, 0.36) })
     for i in 0..ARCHES {
-        s.instance(r.batten, bloodshot.Transform3D.at(v(arch_x(i), 0.0, 0.0)), lit(l, tube(l, i).mul(1.7 * l.hall), l.arch[i] * chase(i.to_f32(), l.sweep) * (1.0 + 3.2 * run(l, i.to_f32()) + 7.0 * l.flash)))
+        s.instance(r.batten, bloodshot.Transform3D.at(v(arch_x(i), 0.0, 0.0)), lit(l, tube(l, i).mul(1.7 * l.hall), l.arch[i] * chase(i.to_f32(), l.sweep) * (1.0 + 2.0 * run(l, i.to_f32()) + 3.0 * l.flash)))
     }
     s.instance(r.steel, still, paint(26u8, 26u8, 30u8, 0.45))
     s.instance(r.body, still, paint(14u8, 14u8, 16u8, 0.4))
