@@ -350,9 +350,9 @@ priv fn ending(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: bloo
 
 priv const PANELS: str = "PANNEAUX LED"
 priv const PANELS_PT: f32 = 25.0
-/// Film seconds from the hit: the pill lights in the black, once the last eyes are shut, and leaves before the second accent.
+/// Film seconds from the hit: the pill lights in the black among the wide eyes, stays alone once they are shut, and leaves before the second accent.
 /// The switch goes over on the hit itself: the light answers it.
-priv const PILL_IN: f32 = -0.136
+priv const PILL_IN: f32 = -0.302
 priv const PILL_OUT: f32 = 0.88
 priv const GREY: ui.Color = ui.Color.srgb(120u8, 114u8, 138u8, 1.0)
 priv const GREEN: ui.Color = ui.Color.srgb(38u8, 214u8, 110u8, 1.0)
@@ -368,7 +368,7 @@ pub fn draw_switch(k: Titles, mut v0: ui.View<bloodshot.PreviewMsg>, mut stage: 
     // Small and dim in the dark, it jumps when the switch goes over.
     let kick = if on { 0.13 * std.f32.exp(-9.0 * since) * std.f32.cos(17.0 * since) } else { -0.12 }
     let pose = popping(age, PILL_IN - 0.10, PILL_OUT, -2.0, 270.0, mid)
-    let shape = bloodshot.gpu.LayerTransform { sx: pose.sx * (1.0 + kick), sy: pose.sy * (1.0 + kick), opacity: if on { 1.0 } else { 0.62 }, ..pose }
+    let shape = bloodshot.gpu.LayerTransform { sx: pose.sx * (1.0 + kick), sy: pose.sy * (1.0 + kick), opacity: if on { 1.0 } else { 0.62 + 0.36 * (1.0 - ui.clamp01((age + 0.17) / 0.04)) }, ..pose }
     let (tx, ty) = (x + wide - long - 14.0, mid - 21.0)
     let slide = if on { std.f32.min(0.55 + 0.45 * jelly(since + 0.05), 1.06) } else { 0.0 }
     let knob = (tx + 21.0 + (long - 42.0) * slide, mid)

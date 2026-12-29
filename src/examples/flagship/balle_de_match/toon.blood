@@ -162,6 +162,38 @@ priv fn worn(h: ToonPart, m: [Dual], f: Mien, q: Squash) -> Vec<bloodshot.PatchV
     out
 }
 
+/// The serve folds the hips so much that the front thigh would lift the shorts through the hem of the shirt. For that shot
+/// alone the hem goes with the thighs like the shorts under it, and the waist of the shorts, hidden there, is drawn in.
+priv const SHIRT_END: u64 = 217452
+priv const SHORTS_AT: u64 = 226976
+priv const SHORTS_END: u64 = 291480
+priv fn serve_tuck(t0: u64) -> f32 {
+    let t = bloodshot.salle_stj.scene_at((t0.to_f64() / 1.0e9).to_f32()) - MATCH_AT
+    if t < 2.36 || t >= SERVE_OUT { 0.0 } else { ease((t - 2.36) / 0.12) }
+}
+priv fn with_bone(p: bloodshot.V3, b: Dual) -> bloodshot.V3 { qturn(b.r, p).add(b.d.v.mul(b.r.w).sub(b.r.v.mul(b.d.w)).add(b.r.v.cross(b.d.v)).mul(2.0)) }
+priv fn hem_held(h: ToonPart, move out: Vec<bloodshot.PatchVertex>, m: [Dual], q: Squash, k: f32) -> Vec<bloodshot.PatchVertex> {
+    for i in 0..SHIRT_END {
+        let p = h.rest.positions[i]
+        if p.y > 1.00 { continue }
+        let side = step3(-0.06, 0.06, p.z)
+        let to = q.at(with_bone(p, m[THIGH_R]).mul(side).add(with_bone(p, m[THIGH_L]).mul(1.0 - side)))
+        out[i].point = out[i].point.lerp(to, k * HEM_GOES * step3(1.00, 0.88, p.y)).add(q.dir(out[i].normal).mul(k * HEM_OUT * step3(1.00, 0.92, p.y)))
+    }
+    for i in SHORTS_AT..SHORTS_END {
+        let p = h.rest.positions[i]
+        if p.y < 0.835 { continue }
+        // Toward the inside of the thigh, where the shirt hides it. The seam between the legs stays.
+        let deep = v(-0.01, p.y - 0.06, if p.z > 0.0 { 0.075 } else { -0.075 })
+        let to = q.at(with_bone(deep, if p.z > 0.0 { m[THIGH_R] } else { m[THIGH_L] }))
+        out[i].point = out[i].point.lerp(to, k * WAIST_IN * step3(0.835, 0.885, p.y) * step3(0.03, 0.08, std.f32.abs(p.z)))
+    }
+    out
+}
+priv const HEM_GOES: f32 = 0.40
+priv const HEM_OUT: f32 = 0.016
+priv const WAIST_IN: f32 = 0.80
+
 // ---- Face ----
 
 priv const LIP_N: u64 = 33
@@ -332,7 +364,14 @@ priv fn toon_at(mut s: bloodshot.Scene3D, k: Toon, open: [bloodshot.Transform3D]
     let m1 = motions(bind, toon_bones(close, bind, f1.fist).view_of())
     let id = bloodshot.Transform3D {}
     let cloth = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.78, specular_weight: 0.35 }
-    s.dynamic_shutter_instance(k.cloth.dyn, Posed { open: worn(k.cloth, m0.view_of(), f0, q0), close: worn(k.cloth, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, cloth)
+    let tuck = if k.who == 1u8 { serve_tuck(t0) } else { 0.0 }
+    let suit0 = worn(k.cloth, m0.view_of(), f0, q0)
+    let suit1 = worn(k.cloth, m1.view_of(), f1, q1)
+    if tuck > 0.0 {
+        suit0 = hem_held(k.cloth, move suit0, m0.view_of(), q0, tuck)
+        suit1 = hem_held(k.cloth, move suit1, m1.view_of(), q1, tuck)
+    }
+    s.dynamic_shutter_instance(k.cloth.dyn, Posed { open: move suit0, close: move suit1, t_open: t0 }, t0, t1, id, id, cloth)
     s.dynamic_shutter_instance(k.skin.dyn, Posed { open: worn(k.skin, m0.view_of(), f0, q0), close: worn(k.skin, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, toon_skin(k))
     s.dynamic_shutter_instance(k.feet.dyn, Posed { open: worn(k.feet, m0.view_of(), f0, q0), close: worn(k.feet, m1.view_of(), f1, q1), t_open: t0 }, t0, t1, id, id, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.42, clearcoat: 0.25, coat_roughness: 0.2 })
     for l in k.labels {
