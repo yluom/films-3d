@@ -3,7 +3,7 @@
 /// a `Groom3D` would comb every guide again for each frame, which doubled the cost of a picture.
 namespace bloodshot.balle_de_match
 
-priv struct Hair { mesh: bloodshot.MeshId, cap: bloodshot.MeshId, look: bloodshot.V3, rough: f32 }
+priv struct Hair { home: bool, color: bloodshot.Map3D, cut: bloodshot.Map3D, mesh: bloodshot.MeshId, cap: bloodshot.MeshId, look: bloodshot.V3, rough: f32 }
 
 /// The skull as a radius by direction, so that a combed hair never enters the head.
 priv struct Skull { r: Vec<f32> }
@@ -182,6 +182,17 @@ priv fn combed(s: Skull, r: Root, who: u8) -> Vec<bloodshot.V3> {
     out
 }
 priv fn haircut(mut g: bloodshot.Geometry3D, man: Person, head: bloodshot.Transform3D, who: u8) -> Hair needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    if personalized(who) {
+        let o = obj("$HUMAN/hair/short01/joueur_fictif_2.obj")?
+        let p = fitted("$HUMAN/hair/short01/joueur_fictif_2.mhclo", man, head)?
+        let sheet = bloodshot.decode_image_rgba("$HUMAN/hair/short01/short01_diffuse.png")?
+        let id = g.add(piece(o, p.view_of(), 0.0, -1i32, v(0.0, 0.0, 0.0), 1u32))
+        return Hair {
+            home: true, mesh: id, cap: id, look: v(0.46, 0.43, 0.39), rough: 0.48
+            color: g.image(sheet.width, sheet.height, sheet.rgba.view_of())?
+            cut: alpha_of(mut g, "$HUMAN/hair/short01/short01_diffuse.png")?
+        }
+    }
     let o = obj("$HUMAN/base.obj")?
     let p: Vec<bloodshot.V3> = []
     for q in man.p { p.push(local(head, moved(man.moves[HEAD], q))) }
@@ -249,12 +260,16 @@ priv fn haircut(mut g: bloodshot.Geometry3D, man: Person, head: bloodshot.Transf
         cap.triangle(base, base + 1, base + 2)
     }
     Hair {
-        mesh: g.add(move mane), cap: g.add(move cap)
+        home: false, color: bloodshot.Map3D {}, cut: bloodshot.Map3D {}, mesh: g.add(move mane), cap: g.add(move cap)
         look: if who == 1u8 { v(0.030, 0.0180, 0.0115) } else { v(0.014, 0.011, 0.010) }
         rough: if who == 1u8 { 0.62 } else { 0.80 }
     }
 }
 priv fn hair_at(mut s: bloodshot.Scene3D, h: Hair, a: bloodshot.Transform3D, b: bloodshot.Transform3D) {
+    if h.home {
+        s.moving_instance(h.mesh, a, b, bloodshot.Material3D { albedo: h.look, albedo_map: h.color, alpha_map: h.cut, roughness: h.rough, specular_weight: 0.49 })
+        return
+    }
     s.moving_instance(h.cap, a, b, bloodshot.Material3D { albedo: h.look.mul(0.12), roughness: 1.0, specular_weight: 0.0 })
     // Both heads are dull strands with their own colour. The cuticle of the fibre shader mirrors the rims in every hair: grey
     // sparkle on the crown up close, and a grey cap that flickers when a hair is thinner than a pixel.

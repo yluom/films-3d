@@ -549,14 +549,14 @@ priv fn flesh(mut g: bloodshot.Geometry3D, build: Build, who: u8, pores: bloodsh
     let man = made.man
     let soft_body = made.soft
     let bind = made.bind
-    let skin_file = if who == 1u8 { "young_caucasian_male/young_lightskinned_male_diffuse.png" } else { "young_caucasian_male2/young_lightskinned_male_diffuse2.png" }
+    let skin_file = if personalized(who) { "joueur_fictif_2.png" } else if who == 1u8 { "young_caucasian_male/young_lightskinned_male_diffuse.png" } else { "young_caucasian_male2/young_lightskinned_male_diffuse2.png" }
     let sheet = bloodshot.decode_image_rgba("$HUMAN/skins/$skin_file")?
     let hair = haircut(mut g, man, bind[HEAD], who)?
     let face = face_parts(mut g, man, bind[HEAD], who)?
     let colour: Vec<u8> = []
     for b in sheet.rgba { colour.push(b) }
     let wet = liven(soft_body.mesh, soft_body.skin, bind.view_of(), man, who, mut colour, sheet.width.to_u64())
-    let albedo = g.image(sheet.width, sheet.height, colour.view_of())?
+    let albedo = g.image(sheet.width, sheet.height, if personalized(who) { sheet.rgba.view_of() } else { colour.view_of() })?
     let finish = g.image(sheet.width, sheet.height, wet.view_of())?
     let paint = blush(soft_body.mesh, soft_body.skin, bind.view_of(), build)
     for i in 0..paint.len() {
@@ -598,7 +598,7 @@ priv fn flesh(mut g: bloodshot.Geometry3D, build: Build, who: u8, pores: bloodsh
     let dyn_up = g.painted_dynamic_mesh(move copy, paint_up.view_of(), true)?
     Flesh {
         lids: move lids, jaw: move jaw, shut_hand: move shut_hand, dyn, dyn_up, rest: move rest, slim: move slim, skin: move skin, bind: move bind, face, hair: move hair, albedo, finish, pores, dark: who == 2u8
-        tone: if who == 1u8 { v(0.88, 0.80, 0.74) } else { v(0.47, 0.37, 0.30) }
+        tone: if personalized(who) { v(0.615, 0.518, 0.31) } else if who == 1u8 { v(0.88, 0.80, 0.74) } else { v(0.47, 0.37, 0.30) }
     }
 }
 /// Fine relief shared by both players, one map over the whole body sheet.
@@ -631,7 +631,7 @@ priv fn skin_look(f: Flesh) -> bloodshot.Material3D {
         albedo: f.tone, albedo_map: f.albedo, normal_map: f.pores, normal_strength: 0.90, specular_aa: 1.0
         roughness_map: f.finish, roughness: if f.dark { 0.92 } else { 1.0 }, base_ior: 1.4
         subsurface: if f.dark { 0.0006 } else { 0.0010 }
-        clearcoat: 0.22, coat_roughness: 0.30, coat_ior: 1.35
+        clearcoat: if USE_PERSONALIZED_PLAYER && !f.dark { 0.14 } else { 0.22 }, coat_roughness: 0.30, coat_ior: 1.35
     }
 }
 /// An upper lid vertex and how far it turns about the middle of the eye when the lid is shut, in radians.
