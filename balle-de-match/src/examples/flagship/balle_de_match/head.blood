@@ -1,5 +1,9 @@
-/// Two invented faces, and what sits in them: eyeballs, corneas and brows.
+/// Saint-Jory player selection.
 namespace bloodshot.balle_de_match
+
+/// “Joueur fictif 2” is the alias of a real club member. False restores the original fictional player.
+priv const USE_PERSONALIZED_PLAYER: bool = true
+priv fn personalized(who: u8) -> bool { USE_PERSONALIZED_PLAYER && who == 1u8 }
 
 @derive(Copy)
 priv struct Eye { ball: bloodshot.MeshId, cornea: bloodshot.MeshId, at: bloodshot.V3, r: f32 }
@@ -15,10 +19,44 @@ priv fn both(mut p: Vec<bloodshot.V3>, name: str, k: f32) needs { std.sys.Fs } f
     morph(mut p, "l-$name", k)?
     morph(mut p, "r-$name", k)?
 }
-/// The recipes. Neither is modelled on anyone.
+/// Keep the shared bind pose for the rally.
 priv fn shape(mut p: Vec<bloodshot.V3>, who: u8) needs { std.sys.Fs } fails { bloodshot.Error } {
     morph(mut p, "caucasian-male-young", 1.0)?
-    if who == 1u8 {
+    if personalized(who) {
+        morph(mut p, "universal-male-young-maxmuscle-averageweight", 0.67)?
+        morph(mut p, "head-square", 0.22)?
+        morph(mut p, "head-oval", 0.24)?
+        morph(mut p, "head-scale-horiz-incr", 0.26)?
+        morph(mut p, "head-age-incr", 0.21)?
+        morph(mut p, "chin-width-incr", 0.32)?
+        morph(mut p, "chin-height-decr", 0.18)?
+        morph(mut p, "chin-prominent-incr", 0.12)?
+        both(mut p, "cheek-bones-incr", 0.57)?
+        both(mut p, "cheek-volume-incr", 0.31)?
+        morph(mut p, "nose-scale-depth-decr", 0.58)?
+        morph(mut p, "nose-width1-incr", 0.26)?
+        morph(mut p, "nose-width3-incr", 0.89)?
+        morph(mut p, "nose-flaring-incr", 0.68)?
+        morph(mut p, "nose-point-width-incr", 0.52)?
+        morph(mut p, "nose-curve-concave", 0.20)?
+        morph(mut p, "eyebrows-trans-down", 0.12)?
+        morph(mut p, "eyebrows-trans-backward", 0.26)?
+        both(mut p, "eye-height2-decr", 0.22)?
+        both(mut p, "eye-eyefold-down", 0.63)?
+        both(mut p, "eye-epicanthus-in", 0.64)?
+        both(mut p, "eye-corner2-up", 0.29)?
+        both(mut p, "eye-bag-incr", 0.23)?
+        morph(mut p, "mouth-scale-horiz-incr", 0.19)?
+        morph(mut p, "mouth-upperlip-volume-incr", 0.58)?
+        morph(mut p, "mouth-lowerlip-volume-incr", 0.47)?
+        morph(mut p, "mouth-trans-forward", 0.24)?
+        morph(mut p, "mouth-angles-down", 0.12)?
+        morph(mut p, "mouth-upperlip-height-incr", 0.42)?
+        morph(mut p, "mouth-lowerlip-height-incr", 0.33)?
+        morph(mut p, "mouth-scale-vert-incr", 0.19)?
+        morph(mut p, "nose-nostrils-width-incr", 0.35)?
+        morph(mut p, "joueur_fictif_2", 1.0)?
+    } else if who == 1u8 {
         morph(mut p, "universal-male-young-maxmuscle-averageweight", 0.45)?
         morph(mut p, "universal-male-young-averagemuscle-minweight", 0.25)?
         morph(mut p, "head-rectangular", 0.45)?
@@ -141,7 +179,7 @@ priv fn alpha_of(mut g: bloodshot.Geometry3D, path: str) -> bloodshot.Map3D need
 }
 priv fn face_parts(mut g: bloodshot.Geometry3D, man: Person, head: bloodshot.Transform3D, who: u8) -> Face needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
     let eye = obj("$HUMAN/high-poly.obj")?
-    let at = fitted("$HUMAN/high-poly.mhclo", man, head)?
+    let at = fitted(if personalized(who) { "$HUMAN/joueur_fictif_2_eye.mhclo" } else { "$HUMAN/high-poly.mhclo" }, man, head)?
     let pair: Vec<Eye> = []
     for side in [-1.0f32, 1.0f32] {
         // Middle of the ball: the box around its vertices.
@@ -157,11 +195,11 @@ priv fn face_parts(mut g: bloodshot.Geometry3D, man: Person, head: bloodshot.Tra
     let brow_p = fitted("$HUMAN/eyebrows/$kind/$kind.mhclo", man, head)?
     let brow_sheet = bloodshot.decode_image_rgba("$HUMAN/eyebrows/$kind/$kind.png")?
     let zero = v(0.0, 0.0, 0.0)
-    let sheet = bloodshot.decode_image_rgba(if who == 1u8 { "$HUMAN/eyes/materials/bluegreen_eye.png" } else { "$HUMAN/brown_eye.png" })?
+    let sheet = bloodshot.decode_image_rgba(if personalized(who) { "$HUMAN/joueur_fictif_2_eye.png" } else if who == 1u8 { "$HUMAN/eyes/materials/bluegreen_eye.png" } else { "$HUMAN/brown_eye.png" })?
     Face {
         right: pair[0], left: pair[1]
         brows: g.add(piece(brow, brow_p.view_of(), 0.0, -1i32, zero, 1u32))
-        iris: living_iris(mut g, sheet.width.to_u64(), sheet.rgba.view_of(), who)?
+        iris: if personalized(who) { g.image(sheet.width, sheet.height, sheet.rgba.view_of())? } else { living_iris(mut g, sheet.width.to_u64(), sheet.rgba.view_of(), who)? }
         brow_map: alpha_of(mut g, "$HUMAN/eyebrows/$kind/$kind.png")?
         hairs: brow_hairs(mut g, piece(brow, brow_p.view_of(), 0.0, -1i32, zero, 1u32), brow_sheet.width.to_u64(), brow_sheet.height.to_u64(), brow_sheet.rgba.view_of())
         lash: lashes(mut g, man, head, [pair[0].at, pair[1].at])?
@@ -316,6 +354,13 @@ priv fn face_at(mut s: bloodshot.Scene3D, f: Face, a: bloodshot.Transform3D, b: 
     for e in [f.right, f.left] {
         let from = gaze(a, e, look)
         let to = gaze(b, e, look_b)
+        if USE_PERSONALIZED_PLAYER && !f.dark {
+            s.moving_instance(e.ball, from, to, bloodshot.Material3D {
+                albedo: v(0.74, 0.66, 0.55), albedo_map: f.iris, specular_weight: 0.08, roughness: 0.30
+                subsurface: 0.0003, clearcoat: 0.16, coat_roughness: 0.04
+            })
+            continue
+        }
         s.moving_instance(e.ball, from, to, bloodshot.Material3D {
             albedo: v(0.94, 0.92, 0.89), albedo_map: f.iris, roughness: 0.45, specular_weight: 0.15, subsurface: 0.0006
             clearcoat: 1.0, coat_roughness: 0.03, coat_ior: 1.45
@@ -330,5 +375,5 @@ priv fn face_at(mut s: bloodshot.Scene3D, f: Face, a: bloodshot.Transform3D, b: 
     // Raised brows slide up the forehead, clear of the skin; a squint (below 0) lowers them.
     let lift = bloodshot.Transform3D.at(v(0.0, if brow > 0.0 { 0.0042 * brow } else { 0.0024 * brow }, if brow > 0.0 { 0.0030 * brow } else { -0.0076 * brow }))
     s.moving_instance(f.brows, a.compose(lift), b.compose(lift), bloodshot.Material3D { albedo: v(0.09, 0.058, 0.042), roughness: 0.8, specular_weight: 0.2, alpha_map: f.brow_map })
-    s.moving_instance(f.hairs, a.compose(lift), b.compose(lift), bloodshot.Material3D { albedo: if f.dark { v(0.010, 0.008, 0.007) } else { v(0.030, 0.019, 0.013) }, roughness: 0.7, specular_weight: 0.35 })
+    s.moving_instance(f.hairs, a.compose(lift), b.compose(lift), bloodshot.Material3D { albedo: if f.dark { v(0.010, 0.008, 0.007) } else if USE_PERSONALIZED_PLAYER { v(0.014, 0.010, 0.008) } else { v(0.030, 0.019, 0.013) }, roughness: 0.7, specular_weight: 0.35 })
 }

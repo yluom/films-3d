@@ -10,6 +10,7 @@ Chaque commit correspond à une étape du travail. Les versions importantes port
 |---|---|
 | `balle-de-match-realiste-v1` | premier film réaliste, horizontal, 24,8 s |
 | `balle-de-match-realiste-vertical` | version réaliste verticale, gestes refaits |
+| `balle-de-match-realiste-vertical-joueur` | la même version avec le modèle du joueur du club, celle des films verticaux publiés |
 | `balle-de-match-cartoon-v1` | version dessin animé, 28 s |
 | `balle-de-match-cartoon-v2` | deuxième montage du dessin animé, 26,8 s |
 
@@ -40,15 +41,15 @@ cp films-3d/balle-de-match/*.sh bloodshot/
 cd bloodshot && ./scripts/bloodshot build balle_de_match
 ```
 
-Avant la compilation, installer les outils de Bloodshot comme l'explique son `docs/setup.md`. Les quatre versions étiquetées ont été
+Avant la compilation, installer les outils de Bloodshot comme l'explique son `docs/setup.md`. Les versions étiquetées ont été
 recompilées à partir de ce dépôt, avec une image de contrôle chacune.
 
 Dans quelques scripts, `/chemin/vers/stj-3d` est à remplacer par le vrai dossier de travail.
 
 ## Différences avec le dossier de travail
 
-- Le joueur réaliste du dépôt est un personnage inventé. Une variante personnalisée du joueur n'est pas publiée, et le code a été
-  adapté pour s'en passer.
+- Le modèle réaliste du joueur du club (`joueur_fictif_2`) est présent dans la version actuelle et à l'étiquette
+  `balle-de-match-realiste-vertical-joueur`. Aux autres étapes, un personnage inventé le remplace et le code a été adapté.
 - Les photos de référence, les images intermédiaires, les brouillons et les programmes compilés ne sont pas publiés.
 - Entre deux tours de la version 2 du dessin animé, seul le code avait été sauvegardé : les images et les sons de cette version
   arrivent ensemble au tour 13.
