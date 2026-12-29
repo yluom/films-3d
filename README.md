@@ -32,10 +32,13 @@ Le dépôt contient seulement ce qui s'ajoute à Bloodshot. La version de Bloods
 
 ```bash
 git clone https://github.com/anomalyco/bloodshot && git -C bloodshot checkout dfe2abf
-cp -R balle-de-match/{src,assets,outils} bloodshot/
+cp -R balle-de-match/{src,assets,outils,perso} bloodshot/   # perso/ existe à partir de cartoon-v1
 cp balle-de-match/*.sh bloodshot/
 cd bloodshot && ./scripts/bloodshot build balle_de_match
 ```
+
+Avant la compilation, installer les outils de Bloodshot comme l'explique son `docs/setup.md`. Les quatre versions étiquetées ont été
+recompilées à partir de ce dépôt, avec une image de contrôle chacune.
 
 Dans quelques scripts, `/chemin/vers/stj-3d` est à remplacer par le vrai dossier de travail.
 
